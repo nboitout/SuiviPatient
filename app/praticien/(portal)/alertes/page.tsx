@@ -64,12 +64,13 @@ function AlertTable({
               <td>{a.detail}</td>
               <td>
                 <Link href={`/praticien/episode/${a.episode.id}`}>
-                  {INDICATION_LABELS[a.episode.mainIndication]} · s
+                  {INDICATION_LABELS[a.episode.mainIndication]} ·{" "}
                   {a.episode.patient.code}
                 </Link>
               </td>
               <td>
-                {a.episode.enrolment && !a.adverseEvent ? (
+                {/* Un questionnaire manqué n’est pas un événement de santé. */}
+                {a.episode.enrolment && !a.adverseEvent && a.type !== "INCOMPLETE_STUDY_TIMEPOINT" ? (
                   <p style={{ margin: "0 0 6px" }}>
                     <Link href={`/praticien/episode/${a.episode.id}/evenement?alerte=${a.id}`}>
                       Qualifier en événement indésirable

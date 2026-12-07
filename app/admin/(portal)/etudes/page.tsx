@@ -60,6 +60,7 @@ export default async function AdminStudiesPage() {
   const readiness = instrumentReadiness();
   const today = new Date().toISOString().slice(0, 10);
   const enrolledTotal = enrolmentCounts.reduce((sum, r) => sum + r._count._all, 0);
+  const activeInvestigators = investigators.filter((i) => i.active).length;
 
   return (
     <>
@@ -133,7 +134,7 @@ export default async function AdminStudiesPage() {
       </div>
 
       <div className="card">
-        <h2>Investigateurs ({investigators.filter((i) => i.active).length} actifs)</h2>
+        <h2>Investigateurs ({activeInvestigators} actif{activeInvestigators > 1 ? "s" : ""})</h2>
         {investigators.length > 0 ? (
           <div className="table-wrap">
             <table>

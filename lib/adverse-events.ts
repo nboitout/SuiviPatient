@@ -121,6 +121,10 @@ export async function recordAdverseEvent(
       if (!alert) throw new RegistryValidationError("Alerte introuvable dans cet épisode.");
       if (alert.adverseEvent)
         throw new RegistryValidationError("Cette alerte a déjà été qualifiée.");
+      if (alert.type === "INCOMPLETE_STUDY_TIMEPOINT")
+        throw new RegistryValidationError(
+          "Un questionnaire non rempli n’est pas un événement indésirable.",
+        );
     }
     if (input.onsetDate < new Date(episode.startedAt.toISOString().slice(0, 10)))
       throw new RegistryValidationError("L’événement ne peut pas précéder le début de l’épisode.");

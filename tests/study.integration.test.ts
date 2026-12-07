@@ -384,6 +384,18 @@ test("adverse events and corrections leave a field-level trail", async () => {
     /Aucune valeur/,
   );
   assert.equal(await db.dataCorrection.count({ where: { objectId: session.id } }), 1);
+
+  // A missed questionnaire is a compliance problem, not a health event.
+  const missed = await db.alert.create({
+    data: { episodeId: ep.A, type: "INCOMPLETE_STUDY_TIMEPOINT", severity: "LOW" },
+  });
+  const before = await db.adverseEvent.count();
+  await assert.rejects(
+    events.recordAdverseEvent(investigator, ep.A, adverseEvent({ alertId: missed.id })),
+    /n’est pas un événement indésirable/,
+  );
+  assert.equal(await db.adverseEvent.count(), before);
+  await db.alert.delete({ where: { id: missed.id } });
 });
 
 test("withdrawal cancels pending tasks and blocks treatment but keeps corrections and AE follow-up", async () => {

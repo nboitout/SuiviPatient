@@ -27,7 +27,7 @@ export default async function AdverseEventPage({
         orderBy: { sessionIndex: "asc" },
       },
       alerts: {
-        where: { id: alerte ?? "", adverseEvent: null },
+        where: { id: alerte ?? "", adverseEvent: null, type: { not: "INCOMPLETE_STUDY_TIMEPOINT" } },
         select: { id: true, type: true, detail: true, createdAt: true },
       },
     },

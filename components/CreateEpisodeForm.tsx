@@ -53,7 +53,7 @@ export default function CreateEpisodeForm({
         ) : null}
         <p>
           Remettez ce lien ou ce QR code au patient. Il est valable{" "}
-          {state.linkDays ?? 45} jours et peut être régénéré depuis la fiche
+          {state.linkDays ?? 45}{" "}jours et peut être régénéré depuis la fiche
           épisode (l&apos;ancien lien sera alors révoqué).
         </p>
         <p className="notice notice-info" style={{ wordBreak: "break-all" }}>
