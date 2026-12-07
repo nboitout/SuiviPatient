@@ -1,7 +1,7 @@
 // Shared vocabulary and strict validation for practitioner-entered records.
 // These labels describe observations, not validated anatomical correspondences.
 import { AGE_BANDS, INDICATIONS } from "./questionnaires";
-import { isTime } from "./studies/time";
+import { civilDate, isTime } from "./studies/time";
 import {
   FIDELITY_CHECKLIST,
   FORCE_BANDS,
@@ -169,7 +169,8 @@ export function dateOnly(value: unknown, label = "Date"): Date {
     !Number.isFinite(date.getTime()) ||
     date.toISOString().slice(0, 10) !== value ||
     value < "1900-01-01" ||
-    value > new Date().toISOString().slice(0, 10)
+    // Calendar date in France: at 00:30 in Paris the UTC date is still the day before.
+    value > civilDate(new Date()).toISOString().slice(0, 10)
   )
     fail(label);
   return date;

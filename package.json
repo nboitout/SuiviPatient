@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test tests/registry.test.ts tests/instruments.test.ts tests/study-schedule.test.ts tests/study-enrolment.test.ts tests/adverse-events.test.ts tests/corrections.test.ts tests/study-export.test.ts",
-    "test:integration": "tsx --test tests/registry.integration.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 tests/registry.integration.test.ts tests/study.integration.test.ts",
     "test:access": "tsx --test tests/access.integration.test.ts",
     "db:migrate": "prisma migrate deploy",
     "db:local": "prisma dev --name rop-registry-local --port 55430 --db-port 55431 --shadow-db-port 55432",

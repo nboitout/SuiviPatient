@@ -39,10 +39,10 @@ Notation des tests : `fichier › nom du test`.
 
 | Réf. | Exigence | Risque | Vérification |
 |---|---|---|---|
-| ETU-01 | Seul un investigateur actif, ayant accepté la version courante du protocole, inclut un patient, et seulement si l’étude est ouverte aux inclusions. | H | Manuel M-01 ; `study-enrolment › parses a valid enrolment and only when study enrolment is ticked` |
+| ETU-01 | Seul un investigateur actif, ayant accepté la version courante du protocole, inclut un patient, et seulement si l’étude est ouverte aux inclusions. | H | Manuel M-01 ; `study-enrolment › parses a valid enrolment and only when study enrolment is ticked` ; `study.integration › enrolment is atomic: episode, enrolment, screening line and protocol schedule, no session` ; `› a locked study refuses every write, pauses the schedule and keeps its fingerprint` |
 | ETU-02 | L’inclusion exige tous les critères d’inclusion à « oui », tous les critères de non-inclusion à « non », la confirmation médicale datée et l’attestation de l’information du patient. | H | `study-enrolment › eligibility requires every inclusion yes and every exclusion no` ; `› refuses ineligible, unattested or unconfirmed enrolments` |
 | ETU-03 | Dysménorrhée : date des dernières règles récente (60 jours au plus) et durée de cycle plausible (21 à 35 jours). | M | `study-enrolment › dysmenorrhoea enrolment requires a recent cycle anchor and plausible length` |
-| ETU-04 | L’épisode d’étude est créé sans séance ; le questionnaire initial et le carnet de référence sont proposés avant toute séance. | H | `study-enrolment › a study episode is created without a session` ; `study-schedule › enrolment schedules the baseline questionnaire and diaries only` |
+| ETU-04 | L’épisode d’étude est créé sans séance ; le questionnaire initial et le carnet de référence sont proposés avant toute séance. | H | `study-enrolment › a study episode is created without a session` ; `study-schedule › enrolment schedules the baseline questionnaire and diaries only` ; `study.integration › enrolment is atomic: episode, enrolment, screening line and protocol schedule, no session` |
 | ETU-05 | Le journal de pré-inclusion ne contient aucun identifiant et exige un motif, sauf patient non sollicité. | M | `study-enrolment › screening log requires a reason unless the patient was not approached` |
 | ETU-06 | Le patient donne en ligne son accord de participation (version du texte conservée) avant la première réponse enregistrée. | H | Manuel M-02 |
 
@@ -66,7 +66,7 @@ Notation des tests : `fichier › nom du test`.
 | ETU-21 | Les séances de routine restent inchangées et ne portent aucun codage d’étude. | M | `study-enrolment › routine sessions are unchanged and carry no study coding` |
 | ETU-22 | Le degré du gradient n’est jamais saisi : il est dérivé du catalogue (minimum de la proximité de la passerelle et du niveau de preuve de la cible). | H | `study-enrolment › gradient degree is the minimum of gateway proximity and target evidence` |
 | ETU-23 | L’adhésion aux éléments essentiels est calculée sur les seuls items essentiels ; une adhésion incomplète crée un écart au protocole. | M | `study-enrolment › core adherence counts essential checklist items only` ; manuel M-03 |
-| ETU-24 | Une séance 1 sans questionnaire initial est refusée, sauf reconnaissance explicite consignée en écart ; un questionnaire initial rempli après le début de la séance 1 crée un écart. | H | Manuel M-03 |
+| ETU-24 | Une séance 1 sans questionnaire initial est refusée, sauf reconnaissance explicite consignée en écart ; un questionnaire initial rempli après le début de la séance 1 crée un écart. | H | `study.integration › the first study session needs the baseline questionnaire or a recorded deviation` ; manuel M-03 |
 
 ### Événements indésirables
 
@@ -81,30 +81,30 @@ Notation des tests : `fichier › nom du test`.
 | Réf. | Exigence | Risque | Vérification |
 |---|---|---|---|
 | ETU-40 | Les corrections ne portent que sur une liste fermée de champs ; la date et l’heure des séances et la check-list de fidélité en sont exclues. Les réponses des patients ne se corrigent jamais. | H | `corrections › parses a correction limited to whitelisted fields` ; `› session date, start time and fidelity are not correctable` |
-| ETU-41 | Chaque correction conserve l’ancienne et la nouvelle valeur, le motif, la nature (erreur de saisie ou suivi), l’auteur et la date ; seuls les champs réellement modifiés sont tracés. | H | `corrections › diff keeps only the fields that change, in canonical form` ; manuel M-06 |
+| ETU-41 | Chaque correction conserve l’ancienne et la nouvelle valeur, le motif, la nature (erreur de saisie ou suivi), l’auteur et la date ; seuls les champs réellement modifiés sont tracés. | H | `corrections › diff keeps only the fields that change, in canonical form` ; `study.integration › adverse events and corrections leave a field-level trail` ; manuel M-06 |
 | ETU-42 | Les règles de cohérence d’un événement indésirable s’appliquent aussi après correction ; un événement grave modifié repasse en attente de prise en compte. | H | `corrections › adverse-event consistency also applies after a correction` ; manuel M-06 |
-| ETU-43 | Le retrait consigne le motif et le devenir des données, annule questionnaires et rappels à venir et bloque le lien patient. Après un retrait, seuls le suivi des événements indésirables et les corrections restent possibles. | H | `corrections › withdrawal needs a reason, a data decision and a confirmation` ; manuel M-07 |
-| ETU-44 | Une étude verrouillée refuse toute écriture : séances, réponses, événements, corrections, retraits. | H | Manuel M-08 |
+| ETU-43 | Le retrait consigne le motif et le devenir des données, annule questionnaires et rappels à venir et bloque le lien patient. Après un retrait, seuls le suivi des événements indésirables et les corrections restent possibles. | H | `corrections › withdrawal needs a reason, a data decision and a confirmation` ; `study.integration › withdrawal cancels pending tasks and blocks treatment but keeps corrections and AE follow-up` ; manuel M-07 |
+| ETU-44 | Une étude verrouillée refuse toute écriture : séances, réponses, événements, corrections, retraits. | H | `study.integration › a locked study refuses every write, pauses the schedule and keeps its fingerprint` ; manuel M-08 |
 | ETU-45 | Toute écriture d’étude est journalisée (inclusion, séance, événement, correction, retrait, verrouillage, export). | M | Manuel M-06 à M-09 (lecture du journal d’audit) |
 
 ### Export de recherche
 
 | Réf. | Exigence | Risque | Vérification |
 |---|---|---|---|
-| ETU-60 | Seuls les sujets ayant un accord de participation actif, sans opposition à l’utilisation de leurs données, sont exportés ; le journal de pré-inclusion garde toutes les lignes, sans relier les sujets exclus. | H | `study-export › only consenting subjects without an erasure request are exported` |
-| ETU-61 | Aucun texte libre, identifiant interne ou date calendaire n’est exporté ; sujets et investigateurs sont pseudonymisés. La date du jour 0 n’apparaît que sur autorisation explicite (`STUDY_EXPORT_CALENDAR_DATES`). | H | `study-export › free text, internal ids and calendar dates never reach the export` |
+| ETU-60 | Seuls les sujets ayant un accord de participation actif, sans opposition à l’utilisation de leurs données, sont exportés ; le journal de pré-inclusion garde toutes les lignes, sans relier les sujets exclus. | H | `study-export › only consenting subjects without an erasure request are exported` ; `study.integration › the export keeps consenting subjects only and carries no identifier, free text or date` |
+| ETU-61 | Aucun texte libre, identifiant interne ou date calendaire n’est exporté ; sujets et investigateurs sont pseudonymisés. La date du jour 0 n’apparaît que sur autorisation explicite (`STUDY_EXPORT_CALENDAR_DATES`). | H | `study-export › free text, internal ids and calendar dates never reach the export` ; `study.integration › the export keeps consenting subjects only and carries no identifier, free text or date` |
 | ETU-62 | Les dates sont exprimées en jours d’étude depuis la première séance (jour 0), y compris dans les corrections et les fenêtres de recueil. | H | `study-export › dates become study days counted from the first session` |
 | ETU-63 | Le degré du gradient est dérivé du catalogue pour la région cible de l’indication. | H | `study-export › the gradient degree is derived for the indication's target region` |
-| ETU-64 | L’empreinte du contenu ne dépend que des données : un export après verrouillage reproduit l’empreinte enregistrée au verrouillage. Les tâches planifiées ne modifient plus une étude verrouillée. | H | `study-export › the content fingerprint depends on the data, not on the time of export` ; manuel M-08 |
+| ETU-64 | L’empreinte du contenu ne dépend que des données : un export après verrouillage reproduit l’empreinte enregistrée au verrouillage. Les tâches planifiées ne modifient plus une étude verrouillée. | H | `study-export › the content fingerprint depends on the data, not on the time of export` ; `study.integration › a locked study refuses every write, pauses the schedule and keeps its fingerprint` ; manuel M-08 |
 | ETU-65 | Le dictionnaire documente chaque colonne de chaque fichier ; les fichiers CSV et l’archive ZIP respectent leurs formats. | M | `study-export › the dictionary documents every column of every table` ; `› CSV cells are quoted only when needed` ; `› the ZIP archive is well formed` |
-| ETU-66 | L’export ligne à ligne est réservé au gestionnaire de données ; chaque téléchargement est journalisé avec son empreinte. | H | `access.integration` (voir ETU-51) ; manuel M-09 |
+| ETU-66 | L’export ligne à ligne est réservé au gestionnaire de données ; chaque téléchargement est journalisé avec son empreinte. | H | `access.integration › only the data manager can download the pseudonymised study export` ; manuel M-09 |
 
 ### Confidentialité et accès
 
 | Réf. | Exigence | Risque | Vérification |
 |---|---|---|---|
-| ETU-50 | Un praticien ne voit et ne modifie que ses propres épisodes, inclusions et déclarations. | H | `registry.integration › blocks cross-practitioner patient selection, session writes and linking` |
-| ETU-51 | Les pages d’administration et les exports sont refusés aux visiteurs anonymes et aux praticiens ; l’export de recherche est aussi refusé aux administrateurs ; le gestionnaire de données n’accède qu’à son espace. | H | `access.integration › anonymous visitors cannot render any admin page or download the export` ; `› practitioners cannot access admin pages, including direct links and exports` |
+| ETU-50 | Un praticien ne voit et ne modifie que ses propres épisodes, inclusions et déclarations. | H | `registry.integration › blocks cross-practitioner patient selection, session writes and linking` ; `study.integration › another practitioner cannot reach a study episode` |
+| ETU-51 | Les pages d’administration et les exports sont refusés aux visiteurs anonymes et aux praticiens ; l’export de recherche est aussi refusé aux administrateurs ; le gestionnaire de données n’accède qu’à son espace. | H | `access.integration › anonymous visitors cannot render any admin page or download the export` ; `› practitioners cannot access admin pages, including direct links and exports` ; `› the research data space is reserved to data managers, who see no care data` |
 | ETU-52 | Les liens patients et les liens de rappel sont des jetons à haute entropie dont seule l’empreinte est stockée. | H | Revue de code (`lib/tokens.ts`) |
 
 ## Contrôles manuels
