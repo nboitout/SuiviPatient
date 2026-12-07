@@ -53,6 +53,7 @@ model User {
   screeningEntries          ScreeningLogEntry[]
   adverseEventsRecorded     AdverseEvent[]               @relation("AdverseEventRecorder")
   adverseEventsAcknowledged AdverseEvent[]               @relation("AdverseEventAcknowledger")
+  dataCorrections           DataCorrection[]
 }
 
 // Append-only versions: later profile edits never rewrite session history.
@@ -177,6 +178,7 @@ model Episode {
   enrolment         StudyEnrolment?
   accessTokens      AccessToken[]
   adverseEvents     AdverseEvent[]
+  dataCorrections   DataCorrection[]
 
   @@unique([id, practitionerId])
   @@index([patientId, startedAt])
@@ -536,6 +538,8 @@ model Study {
   registrationRef String?
   lockedAt        DateTime?
   lockedById      String?
+  // Empreinte SHA-256 du manifeste de l'export généré au verrouillage.
+  lockManifestSha String?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   investigators   StudyInvestigator[]
@@ -679,4 +683,31 @@ model AdverseEvent {
 
   @@index([episodeId])
   @@index([serious, vigilanceAcknowledgedAt])
+}
+
+// ---------- Corrections tracées (épisodes d'étude) ----------
+
+// Une ligne par champ modifié. Les réponses des patients ne sont jamais
+// corrigées ; séances, zones, inclusion et événements indésirables le sont
+// uniquement par lib/corrections.ts.
+model DataCorrection {
+  id         String   @id @default(cuid())
+  episodeId  String
+  episode    Episode  @relation(fields: [episodeId], references: [id])
+  // TREATMENT_SESSION, SESSION_ZONE, STUDY_ENROLMENT, ADVERSE_EVENT
+  objectType String
+  objectId   String
+  field      String
+  oldValue   String?
+  newValue   String?
+  // CORRECTION : erreur de saisie ; FOLLOW_UP : information nouvelle.
+  kind       String
+  // Texte libre : exclu de l'export de recherche.
+  reason     String
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@index([episodeId])
+  @@index([objectType, objectId])
 }

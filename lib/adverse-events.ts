@@ -21,7 +21,6 @@ import {
 
 export * from "./adverse-event-labels";
 
-
 export interface AdverseEventInput {
   onsetDate: Date;
   description: string;
@@ -34,6 +33,23 @@ export interface AdverseEventInput {
   resolvedOn: Date | null;
   sessionId: string | null;
   alertId: string | null;
+}
+
+// Cohérence d'un événement, à la déclaration comme après une correction.
+export function assertAdverseEventConsistent(event: {
+  onsetDate: Date;
+  resolvedOn: Date | null;
+  outcome: string;
+  serious: boolean;
+  seriousCriteria: string[];
+}) {
+  const { onsetDate, resolvedOn, outcome } = event;
+  if (resolvedOn && resolvedOn < onsetDate)
+    throw new RegistryValidationError("La résolution ne peut pas précéder le début de l’événement.");
+  if (resolvedOn && !["RECOVERED", "RECOVERED_WITH_SEQUELAE", "FATAL"].includes(outcome))
+    throw new RegistryValidationError("Une date de résolution suppose un événement résolu.");
+  if (outcome === "FATAL" && !(event.serious && event.seriousCriteria.includes("death")))
+    throw new RegistryValidationError("Un décès est un événement grave (critère « Décès »).");
 }
 
 export function parseAdverseEvent(form: FormData): AdverseEventInput {
@@ -52,17 +68,13 @@ export function parseAdverseEvent(form: FormData): AdverseEventInput {
     raw.resolvedOn == null || raw.resolvedOn === ""
       ? null
       : dateOnly(raw.resolvedOn, "Date de résolution");
-  if (resolvedOn && resolvedOn < onsetDate)
-    throw new RegistryValidationError("La résolution ne peut pas précéder le début de l’événement.");
-  if (
-    resolvedOn &&
-    !["RECOVERED", "RECOVERED_WITH_SEQUELAE", "FATAL"].includes(outcome)
-  )
-    throw new RegistryValidationError(
-      "Une date de résolution suppose un événement résolu.",
-    );
-  if (outcome === "FATAL" && !(serious && criteria.includes("death")))
-    throw new RegistryValidationError("Un décès est un événement grave (critère « Décès »).");
+  assertAdverseEventConsistent({
+    onsetDate,
+    resolvedOn,
+    outcome,
+    serious,
+    seriousCriteria: criteria.map(String),
+  });
   return {
     onsetDate,
     description: text(raw.description, "Description", 1000, true)!,
@@ -137,7 +149,7 @@ export async function recordAdverseEvent(
 // Message sans donnée de santé : l'équipe consulte le détail dans
 // l'administration. Un échec d'envoi n'annule pas la déclaration ; le
 // bandeau d'administration reste affiché jusqu'à la prise en compte.
-export async function notifyVigilance(subjectRef: string) {
+export async function notifyVigilance(subjectRef: string, change: "new" | "update" = "new") {
   const to = process.env.VIGILANCE_EMAIL;
   if (!to) {
     console.warn("[vigilance] VIGILANCE_EMAIL non défini : notification non envoyée.");
@@ -146,9 +158,14 @@ export async function notifyVigilance(subjectRef: string) {
   try {
     await sendEmail({
       to,
-      subject: "PELVIS-ROP : événement indésirable grave déclaré",
+      subject:
+        change === "new"
+          ? "PELVIS-ROP : événement indésirable grave déclaré"
+          : "PELVIS-ROP : événement indésirable grave mis à jour",
       text: [
-        `Un événement indésirable grave vient d’être déclaré pour le sujet ${subjectRef}.`,
+        change === "new"
+          ? `Un événement indésirable grave vient d’être déclaré pour le sujet ${subjectRef}.`
+          : `Un événement indésirable grave du sujet ${subjectRef} vient d’être mis à jour.`,
         "",
         `Consultez le détail et confirmez sa prise en compte : ${process.env.APP_BASE_URL ?? "http://localhost:3000"}/admin/etudes/vigilance`,
       ].join("\n"),

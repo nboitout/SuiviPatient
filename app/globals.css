@@ -177,6 +177,17 @@ h2 em {
   background: var(--sage);
   color: var(--cream);
 }
+.link-small {
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.btn-danger {
+  background: var(--danger);
+  box-shadow: none;
+}
+.btn-danger:hover {
+  background: #7d2d23;
+}
 .btn-small {
   min-height: 36px;
   padding: 8px 14px;

@@ -27,11 +27,12 @@ export function linkLifetimeDays(isStudy: boolean) {
 }
 
 // Writes to an enrolled episode stop once the study is locked or the
-// participant has withdrawn (adverse-event follow-up remains possible).
+// participant has withdrawn. After withdrawal, adverse-event follow-up and
+// traced corrections of data already collected remain possible.
 export async function assertStudyWritable(
   tx: Prisma.TransactionClient,
   episodeId: string,
-  options: { adverseEvent?: boolean } = {},
+  options: { adverseEvent?: boolean; correction?: boolean } = {},
 ) {
   const enrolment = await tx.studyEnrolment.findUnique({
     where: { episodeId },
@@ -42,7 +43,7 @@ export async function assertStudyWritable(
     throw new RegistryValidationError(
       "L’étude est verrouillée : les données de cet épisode ne peuvent plus être modifiées.",
     );
-  if (enrolment.status === "WITHDRAWN" && !options.adverseEvent)
+  if (enrolment.status === "WITHDRAWN" && !options.adverseEvent && !options.correction)
     throw new RegistryValidationError(
       "Le patient s’est retiré de l’étude : seul le suivi d’un événement indésirable reste possible.",
     );

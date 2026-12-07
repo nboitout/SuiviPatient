@@ -12,10 +12,19 @@ import {
   AE_SEVERITY,
 } from "@/lib/adverse-event-labels";
 import {
+  DATA_RETENTION,
   DEVIATION_LABELS,
   ENROLMENT_STATUS_LABELS,
+  PHYSICIAN_CONFIRMATIONS,
   STUDY_INDICATION_LABELS,
+  WITHDRAWAL_REASONS,
 } from "@/lib/studies/pelvis-rop";
+import {
+  CORRECTABLE,
+  CORRECTION_KINDS,
+  displayValue,
+  fieldLabel,
+} from "@/lib/correction-fields";
 import {
   ALERT_TYPE_LABELS,
   SEVERITY_LABELS,
@@ -26,6 +35,7 @@ import AlertActions from "@/components/AlertActions";
 import RegenerateLink from "@/components/RegenerateLink";
 import TreatmentSessionHistory from "@/components/TreatmentSessionHistory";
 import LinkEpisodePatientForm from "@/components/LinkEpisodePatientForm";
+import StudyWithdrawalForm from "@/components/StudyWithdrawalForm";
 import { DURATIONS, MEDICAL_ASSESSMENTS } from "@/lib/registry";
 
 // Fiche épisode (PRA-08, PRA-10) : chronologie, courbes d'évolution,
@@ -60,6 +70,10 @@ export default async function EpisodePage({
         },
       },
       adverseEvents: { orderBy: { onsetDate: "asc" } },
+      dataCorrections: {
+        orderBy: { createdAt: "desc" },
+        include: { user: { select: { fullName: true } } },
+      },
       alerts: { orderBy: { createdAt: "desc" } },
       contact: true,
       consents: { orderBy: { grantedAt: "asc" } },
@@ -94,6 +108,9 @@ export default async function EpisodePage({
   const writable =
     episode.status !== "REVOKED" &&
     !(enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"));
+  // Corrections tracées : étude non verrouillée, y compris après un retrait.
+  const correctable = Boolean(enrolment && enrolment.study.status !== "LOCKED");
+  const correctionBase = correctable ? `/praticien/episode/${id}/corriger` : undefined;
   const taskById = new Map(episode.formTasks.map((t) => [t.id, t]));
   // Affichage seulement : les libellés provisoires restent lisibles.
   function formFor(kind: string, formTaskId: string | null): FormDef | null {
@@ -228,7 +245,44 @@ export default async function EpisodePage({
             </div>
             <div>
               <dt>Statut</dt>
-              <dd>{ENROLMENT_STATUS_LABELS[enrolment.status] ?? enrolment.status}</dd>
+              <dd>
+                {ENROLMENT_STATUS_LABELS[enrolment.status] ?? enrolment.status}
+                {enrolment.status === "WITHDRAWN" && enrolment.withdrawnAt ? (
+                  <>
+                    {" "}
+                    le{" "}
+                    {enrolment.withdrawnAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                    {enrolment.withdrawalReason
+                      ? ` · ${WITHDRAWAL_REASONS[enrolment.withdrawalReason as keyof typeof WITHDRAWAL_REASONS] ?? enrolment.withdrawalReason}`
+                      : ""}
+                    {enrolment.dataRetention === "ERASE" ? (
+                      <span className="muted"> · {DATA_RETENTION.ERASE}</span>
+                    ) : null}
+                  </>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>Confirmation médicale</dt>
+              <dd>
+                {PHYSICIAN_CONFIRMATIONS[
+                  enrolment.physicianConfirmation as keyof typeof PHYSICIAN_CONFIRMATIONS
+                ] ?? enrolment.physicianConfirmation}
+                {enrolment.physicianConfirmedOn
+                  ? ` (${enrolment.physicianConfirmedOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })})`
+                  : ""}
+                {correctionBase ? (
+                  <>
+                    {" "}
+                    <Link
+                      className="link-small"
+                      href={`${correctionBase}?objet=STUDY_ENROLMENT&ref=${enrolment.id}`}
+                    >
+                      Corriger
+                    </Link>
+                  </>
+                ) : null}
+              </dd>
             </div>
             <div>
               <dt>Inclusion</dt>
@@ -262,6 +316,7 @@ export default async function EpisodePage({
                     <th>Intensité</th>
                     <th>Lien</th>
                     <th>Évolution</th>
+                    {correctionBase ? <th></th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -278,7 +333,22 @@ export default async function EpisodePage({
                       <td>{ae.description}</td>
                       <td>{AE_SEVERITY[ae.severity].split(" :")[0]}</td>
                       <td>{AE_RELATEDNESS[ae.relatedness]}</td>
-                      <td>{AE_OUTCOME[ae.outcome]}</td>
+                      <td>
+                        {AE_OUTCOME[ae.outcome]}
+                        {ae.resolvedOn
+                          ? ` le ${ae.resolvedOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })}`
+                          : ""}
+                      </td>
+                      {correctionBase ? (
+                        <td>
+                          <Link
+                            className="link-small"
+                            href={`${correctionBase}?objet=ADVERSE_EVENT&ref=${ae.id}`}
+                          >
+                            Mettre à jour
+                          </Link>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
@@ -291,6 +361,49 @@ export default async function EpisodePage({
                 Déclarer un événement indésirable
               </Link>
             </p>
+          ) : null}
+          {episode.dataCorrections.length > 0 ? (
+            <details>
+              <summary>Historique des corrections ({episode.dataCorrections.length})</summary>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Donnée</th>
+                      <th>Avant</th>
+                      <th>Après</th>
+                      <th>Nature et motif</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {episode.dataCorrections.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          {c.createdAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                          <br />
+                          <span className="muted">{c.user.fullName}</span>
+                        </td>
+                        <td>
+                          {CORRECTABLE[c.objectType as keyof typeof CORRECTABLE]?.label ?? c.objectType}{" "}
+                          · {fieldLabel(c.objectType, c.field)}
+                        </td>
+                        <td>{displayValue(c.objectType, c.field, c.oldValue)}</td>
+                        <td>{displayValue(c.objectType, c.field, c.newValue)}</td>
+                        <td>
+                          {CORRECTION_KINDS[c.kind as keyof typeof CORRECTION_KINDS] ?? c.kind}
+                          <br />
+                          <span className="muted">{c.reason}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          ) : null}
+          {enrolment.status === "ENROLLED" && enrolment.study.status !== "LOCKED" ? (
+            <StudyWithdrawalForm episodeId={id} />
           ) : null}
           {enrolment.deviations.length > 0 ? (
             <>
@@ -364,7 +477,10 @@ export default async function EpisodePage({
           </Link>
         ) : null}
       </div>
-      <TreatmentSessionHistory sessions={episode.treatmentSessions} />
+      <TreatmentSessionHistory
+        sessions={episode.treatmentSessions}
+        correctionBase={correctionBase}
+      />
 
       <div className="card">
         <h2>Chronologie du suivi</h2>
