@@ -56,17 +56,16 @@ décision prise.
     `POST /api/jobs/tick` répond 401. Avec le jeton : 4 tâches expirées
     (bilan de fin de cure et carnet mictionnel associé « non rempli »),
     4 ouvertes (bilan à 3 mois « ouvert »), 1 alerte « échéance d’étude non
-    complétée », 0 rappel (aucun n’était dû à cette date : la partie
-    « rappel sans information de santé » reste à observer). Conforme pour
-    l’expiration, l’ouverture et l’alerte.
+    complétée », 0 rappel (la patiente n’avait pas accepté les rappels).
+    Conforme pour l’expiration, l’ouverture et l’alerte. Rappel vérifié dans
+    la seconde partie de l’exécution (voir plus bas).
   - M-05 : alerte « réaction > 72 h » qualifiée en événement grave depuis la
     page Alertes. Notification console sans information de santé (référence
     de sujet et lien seulement) ; alerte marquée « qualifiée » ; journal
     RECORD_SERIOUS_ADVERSE_EVENT ; bandeau d’administration présent, puis
     disparu après la prise en compte (date de notification au promoteur
     saisie, journal ACKNOWLEDGE_ADVERSE_EVENT) : conforme.
-  - M-06 et M-07 : non rejoués à l’écran (couverts par les tests
-    d’intégration des corrections et du retrait).
+  - M-06 et M-07 : voir la seconde partie de l’exécution.
   - M-09 (fait avant M-08) : export avec le compte gestionnaire de données :
     archive ZIP de 15 fichiers, manifeste et dictionnaire présents, sujets
     sous `PR-…` et investigateur sous `INV-…`, aucun texte libre, identifiant
@@ -80,13 +79,46 @@ décision prise.
     compte de l’événement n’est pas une donnée exportée) ; journal
     LOCK_STUDY avec l’empreinte de chaque table. Côté praticien : ajout de
     séance, déclaration d’événement et correction de séance affichent
-    « L’étude est verrouillée » sans formulaire. La réponse patient après
-    verrouillage n’a pas été rejouée à l’écran (refus présent dans la route
-    d’envoi et la page patient) : conforme pour le reste.
-- Raccourci de démonstration : la page patient suit l’horloge réelle, pas
-  `JOBS_NOW`. Pour montrer le questionnaire J2 le jour même, sa date
-  d’ouverture a été avancée par une requête SQL sur la base fictive
-  `rop_ui_walkthrough` uniquement.
+    « L’étude est verrouillée » sans formulaire : conforme (côté patient :
+    voir la seconde partie).
+- Seconde partie, même jour, sur la même base fictive. L’étude a d’abord été
+  rouverte par une requête SQL (l’application ne permet pas de déverrouiller),
+  avec `JOBS_NOW=2026-12-08T09:00:00Z` :
+  - Second sujet fictif inclus (PR-17ED8CB6, hyperactivité vésicale) avec un
+    e-mail de rappel fictif en `.invalid`. L’écran de création indique
+    « valable 400 jours » : correctif vérifié.
+  - M-04, rappel : la patiente accepte les rappels et remplit le
+    questionnaire initial. Tick : 1 rappel envoyé (transport console) pour le
+    carnet mictionnel ouvert. Adresse masquée dans le journal du serveur ;
+    texte sans nom d’étude, d’indication ni de questionnaire, avec un lien
+    personnel et un lien d’arrêt des rappels. Un second tick n’envoie rien
+    (délai minimal entre deux messages). Le lien d’arrêt demande une
+    confirmation avant d’agir : conforme.
+  - M-06 : niveau de la zone 1 corrigé (L3 → L2, « erreur de saisie »), puis
+    évolution de l’événement grave mise à jour (« résolu », date de
+    résolution, « information nouvelle »). La fiche épisode affiche L2,
+    « Résolu le 07/12/2026 » et un historique de 3 lignes (donnée, avant,
+    après, nature, motif, auteur, date) ; journal CORRECT_STUDY_DATA et
+    UPDATE_STUDY_DATA. Le bandeau de vigilance réapparaît dans
+    l’administration jusqu’à une nouvelle prise en compte : conforme.
+  - M-07 : retrait du second sujet (décision du patient, données
+    conservées). Statut « Sorti de l’étude », 3 carnets annulés, ajout de
+    séance masqué, déclaration d’événement toujours ouverte ; le lien patient
+    affiche « Suivi terminé » ; un tick n’envoie plus de rappel ; journal
+    WITHDRAW_STUDY : conforme.
+  - M-08, second verrouillage : empreinte
+    `9d292492…915f1a9d` (2 sujets), journal LOCK_STUDY. Le lien patient du
+    premier sujet affiche « Suivi terminé » ; un envoi direct à
+    `POST /api/patient/submit` avec ce lien est refusé (409) : conforme.
+  - L’activité récente de l’administration affiche les libellés français
+    (« Sortie d’étude », « Prise en compte d’un événement indésirable »…).
+- Raccourcis de démonstration, sur la base fictive `rop_ui_walkthrough`
+  uniquement : la page patient suit l’horloge réelle, pas `JOBS_NOW` ; pour
+  montrer le questionnaire J2 le jour même, sa date d’ouverture a été avancée
+  par SQL. L’étude verrouillée a été rouverte par SQL pour rejouer M-06 et
+  M-07.
+- Non rejoué à l’écran : le refus d’une séance 1 sans questionnaire initial
+  (M-03, couvert par le test d’intégration).
 - Écarts et décisions :
   - Corrigé : une date saisie était plafonnée à la date UTC, ce qui empêchait
     entre minuit et 1 h (2 h en été), heure de Paris, d’enregistrer une séance
@@ -96,7 +128,7 @@ décision prise.
     un événement de santé : lien masqué, page de déclaration et serveur
     refusent cette alerte (test d’intégration ajouté).
   - Corrigé : « valable 400jours » (espace manquant) à la création du lien
-    patient (non revérifié à l’écran) ; lettre « s » parasite avant le code
+    patient ; lettre « s » parasite avant le code
     patient dans la liste des alertes ; « 1 actifs » dans l’en-tête des
     investigateurs.
   - Corrigé : les actions d’étude apparaissaient en codes bruts dans
