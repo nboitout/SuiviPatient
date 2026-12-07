@@ -9,7 +9,11 @@ import type { Role, User } from "@prisma/client";
 const SESSION_COOKIE = "sp_session";
 const SESSION_HOURS = 12;
 
-export async function login(email: string, password: string, requiredRole?: Role): Promise<User | null> {
+export async function login(
+  email: string,
+  password: string,
+  allowedRoles?: Role[],
+): Promise<User | null> {
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
   if (!user) {
     await logAudit(null, "LOGIN", { detail: email, outcome: "UNKNOWN_USER" });
@@ -20,7 +24,7 @@ export async function login(email: string, password: string, requiredRole?: Role
     await logAudit(user.id, "LOGIN", { outcome: "BAD_PASSWORD" });
     return null;
   }
-  if (requiredRole && user.role !== requiredRole) {
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
     await logAudit(user.id, "LOGIN", { outcome: "ROLE_DENIED" });
     return null;
   }
@@ -65,9 +69,24 @@ export async function currentUser(): Promise<User | null> {
   return session.user;
 }
 
+// Tout utilisateur connecté (changement de mot de passe, déconnexion).
+export async function requireUser(): Promise<User> {
+  const user = await currentUser();
+  if (!user) throw new Error("UNAUTHENTICATED");
+  return user;
+}
+
 export async function requirePractitioner(): Promise<User> {
   const user = await currentUser();
   if (!user) throw new Error("UNAUTHENTICATED");
+  if (user.role !== "PRACTITIONER") throw new Error("FORBIDDEN");
+  return user;
+}
+
+// Équipe de recherche : seule à télécharger les tables de l'étude.
+export async function requireDataManager(): Promise<User> {
+  const user = await currentUser();
+  if (!user || user.role !== "DATA_MANAGER") throw new Error("FORBIDDEN");
   return user;
 }
 

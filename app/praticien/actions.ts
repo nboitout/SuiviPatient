@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import QRCode from "qrcode";
 import { prisma } from "@/lib/db";
-import { login, logout, currentUser, requirePractitioner } from "@/lib/auth";
+import { login, logout, currentUser, requirePractitioner, requireUser } from "@/lib/auth";
+import { homePath, loginPath } from "@/lib/roles";
 import { logAudit } from "@/lib/audit";
 import { createCareEpisode, linkLifetimeDays } from "@/lib/registry-records";
 import { parseEpisode, RegistryValidationError } from "@/lib/registry";
@@ -25,16 +26,16 @@ export async function loginAction(
   const email = String(formData.get("email") ?? "");
   const password = String(formData.get("password") ?? "");
   const adminOnly = formData.get("mode") === "admin";
-  const user = await login(email, password, adminOnly ? "ADMIN" : undefined);
+  // Espace administration : administrateurs et gestionnaires de données.
+  const user = await login(email, password, adminOnly ? ["ADMIN", "DATA_MANAGER"] : undefined);
   if (!user) return { error: "Identifiants incorrects." };
-  if (user.role === "ADMIN") redirect("/admin");
-  redirect("/praticien");
+  redirect(homePath(user.role));
 }
 
 export async function logoutAction(): Promise<void> {
   const user = await currentUser();
   await logout();
-  redirect(user?.role === "ADMIN" ? "/admin/login" : "/praticien/login");
+  redirect(loginPath(user?.role));
 }
 
 export interface ChangePasswordState {
@@ -47,7 +48,7 @@ export async function changeOwnPasswordAction(
   _prev: ChangePasswordState,
   formData: FormData,
 ): Promise<ChangePasswordState> {
-  const user = await requirePractitioner();
+  const user = await requireUser();
   const current = String(formData.get("current") ?? "");
   const next = String(formData.get("next") ?? "");
   const confirm = String(formData.get("confirm") ?? "");
@@ -83,7 +84,7 @@ export async function changeOwnPasswordAction(
   await prisma.authSession.deleteMany({ where: { userId: user.id } });
   await logAudit(user.id, "PASSWORD_CHANGE", { outcome: "OK" });
   await logout();
-  redirect(user.role === "ADMIN" ? "/admin/login?pw=changed" : "/praticien/login?pw=changed");
+  redirect(`${loginPath(user.role)}?pw=changed`);
 }
 
 export async function acceptProtocolAction(): Promise<void> {

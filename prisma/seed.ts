@@ -4,6 +4,8 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "crypto";
+import { PELVIS_ROP } from "../lib/studies/pelvis-rop";
+import { ensureCatalogue } from "./catalogue";
 
 const prisma = new PrismaClient();
 
@@ -79,9 +81,51 @@ async function main() {
     }));
   const demoPatients: string[] = [];
 
+  // Étude PELVIS-ROP de démonstration : inclusions ouvertes, praticien de
+  // démo investigateur, catalogue des territoires actif, gestionnaire de
+  // données. Aucune inclusion n'est créée : elles se font par l'interface.
+  await prisma.user.upsert({
+    where: { email: "donnees@rop-institut.fr" },
+    update: {},
+    create: {
+      email: "donnees@rop-institut.fr",
+      fullName: "Équipe de recherche (données)",
+      passwordHash: password,
+      role: "DATA_MANAGER",
+      certificationStatus: "ACTIVE",
+    },
+  });
+  const study = await prisma.study.upsert({
+    where: { code: PELVIS_ROP.code },
+    update: {},
+    create: {
+      code: PELVIS_ROP.code,
+      title: PELVIS_ROP.title,
+      protocolVersion: PELVIS_ROP.protocolVersion,
+      status: "RECRUITING",
+      targetN: 120,
+    },
+  });
+  await prisma.studyInvestigator.upsert({
+    where: { studyId_practitionerId: { studyId: study.id, practitionerId: practitioner.id } },
+    update: {},
+    create: {
+      studyId: study.id,
+      practitionerId: practitioner.id,
+      trainedOn: new Date("2026-09-15"),
+    },
+  });
+  const { catalogue } = await ensureCatalogue(prisma);
+  if (!(await prisma.territoryCatalogVersion.findFirst({ where: { status: "ACTIVE" } })))
+    await prisma.territoryCatalogVersion.update({
+      where: { id: catalogue.id },
+      data: { status: "ACTIVE", activatedAt: new Date() },
+    });
+
   console.log("Comptes de démo :");
   console.log("  Admin      : admin@rop-institut.fr / demo1234");
-  console.log("  Praticien  : praticien@exemple.fr / demo1234");
+  console.log("  Praticien  : praticien@exemple.fr / demo1234 (investigateur PELVIS-ROP)");
+  console.log("  Données    : donnees@rop-institut.fr / demo1234");
 
   if ((await prisma.episode.count()) > 0) {
     console.log(

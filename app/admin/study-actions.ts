@@ -11,6 +11,7 @@ import {
   text,
 } from "@/lib/registry";
 import { ensureStudy } from "@/lib/studies/records";
+import { buildStudyExport, loadExportData } from "@/lib/studies/export";
 import { blockingInstruments } from "@/lib/studies/readiness";
 
 export interface AdminStudyState {
@@ -192,5 +193,53 @@ export async function acknowledgeAdverseEventAction(
   }
   revalidatePath("/admin/etudes/vigilance");
   revalidatePath("/admin", "layout");
+  return { ok: true };
+}
+
+// Verrouillage : l'étude passe d'abord à LOCKED (toute écriture est alors
+// refusée), puis l'instantané de l'export est calculé et son empreinte
+// conservée sur l'étude et au journal d'audit. Irréversible dans l'application.
+export async function lockStudyAction(
+  _previous: AdminStudyState,
+  form: FormData,
+): Promise<AdminStudyState> {
+  const admin = await requireAdmin();
+  try {
+    const study = await ensureStudy();
+    if (study.status === "LOCKED")
+      throw new RegistryValidationError("L’étude est déjà verrouillée.");
+    if (text(form.get("confirm"), "Confirmation", 40, true) !== study.code)
+      throw new RegistryValidationError(`Saisissez « ${study.code} » pour confirmer le verrouillage.`);
+    const lockedAt = new Date();
+    await prisma.study.update({
+      where: { id: study.id },
+      data: { status: "LOCKED", lockedAt, lockedById: admin.id },
+    });
+    const data = await loadExportData();
+    const snapshot = buildStudyExport(data!, { calendarDates: false, generatedAt: lockedAt });
+    await prisma.$transaction([
+      prisma.study.update({
+        where: { id: study.id },
+        data: { lockManifestSha: snapshot.contentSha },
+      }),
+      prisma.auditLog.create({
+        data: {
+          userId: admin.id,
+          action: "LOCK_STUDY",
+          objectType: "Study",
+          objectId: study.id,
+          detail: [
+            `content_sha256=${snapshot.contentSha}`,
+            `sujets=${snapshot.counts.export}`,
+            ...snapshot.files.map((f) => `${f.name}=${f.sha256}`),
+          ].join("; "),
+        },
+      }),
+    ]);
+  } catch (error) {
+    return message(error);
+  }
+  revalidatePath("/admin", "layout");
+  revalidatePath("/donnees");
   return { ok: true };
 }

@@ -13,6 +13,7 @@ import {
 import {
   AddInvestigatorForm,
   InvestigatorToggle,
+  LockStudyForm,
   StudySettingsForm,
 } from "@/components/AdminStudyForms";
 
@@ -80,14 +81,18 @@ export default async function AdminStudiesPage() {
           <p className="notice notice-info">
             Étude verrouillée le{" "}
             {study.lockedAt?.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} : plus
-            aucune modification n’est possible.
+            aucune modification n’est possible. Empreinte de l’instantané :{" "}
+            <code>{study.lockManifestSha ?? "en cours de calcul"}</code>
           </p>
         ) : (
-          <StudySettingsForm
-            status={study.status}
-            targetN={study.targetN}
-            registrationRef={study.registrationRef}
-          />
+          <>
+            <StudySettingsForm
+              status={study.status}
+              targetN={study.targetN}
+              registrationRef={study.registrationRef}
+            />
+            <LockStudyForm code={study.code} />
+          </>
         )}
       </div>
 

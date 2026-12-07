@@ -87,12 +87,24 @@ Notation des tests : `fichier › nom du test`.
 | ETU-44 | Une étude verrouillée refuse toute écriture : séances, réponses, événements, corrections, retraits. | H | Manuel M-08 |
 | ETU-45 | Toute écriture d’étude est journalisée (inclusion, séance, événement, correction, retrait, verrouillage, export). | M | Manuel M-06 à M-09 (lecture du journal d’audit) |
 
+### Export de recherche
+
+| Réf. | Exigence | Risque | Vérification |
+|---|---|---|---|
+| ETU-60 | Seuls les sujets ayant un accord de participation actif, sans opposition à l’utilisation de leurs données, sont exportés ; le journal de pré-inclusion garde toutes les lignes, sans relier les sujets exclus. | H | `study-export › only consenting subjects without an erasure request are exported` |
+| ETU-61 | Aucun texte libre, identifiant interne ou date calendaire n’est exporté ; sujets et investigateurs sont pseudonymisés. La date du jour 0 n’apparaît que sur autorisation explicite (`STUDY_EXPORT_CALENDAR_DATES`). | H | `study-export › free text, internal ids and calendar dates never reach the export` |
+| ETU-62 | Les dates sont exprimées en jours d’étude depuis la première séance (jour 0), y compris dans les corrections et les fenêtres de recueil. | H | `study-export › dates become study days counted from the first session` |
+| ETU-63 | Le degré du gradient est dérivé du catalogue pour la région cible de l’indication. | H | `study-export › the gradient degree is derived for the indication's target region` |
+| ETU-64 | L’empreinte du contenu ne dépend que des données : un export après verrouillage reproduit l’empreinte enregistrée au verrouillage. Les tâches planifiées ne modifient plus une étude verrouillée. | H | `study-export › the content fingerprint depends on the data, not on the time of export` ; manuel M-08 |
+| ETU-65 | Le dictionnaire documente chaque colonne de chaque fichier ; les fichiers CSV et l’archive ZIP respectent leurs formats. | M | `study-export › the dictionary documents every column of every table` ; `› CSV cells are quoted only when needed` ; `› the ZIP archive is well formed` |
+| ETU-66 | L’export ligne à ligne est réservé au gestionnaire de données ; chaque téléchargement est journalisé avec son empreinte. | H | `access.integration` (voir ETU-51) ; manuel M-09 |
+
 ### Confidentialité et accès
 
 | Réf. | Exigence | Risque | Vérification |
 |---|---|---|---|
 | ETU-50 | Un praticien ne voit et ne modifie que ses propres épisodes, inclusions et déclarations. | H | `registry.integration › blocks cross-practitioner patient selection, session writes and linking` |
-| ETU-51 | Les pages d’administration et les exports sont refusés aux visiteurs anonymes et aux praticiens. | H | `access.integration › anonymous visitors cannot render any admin page or download the export` ; `› practitioners cannot access admin pages, including direct links and exports` |
+| ETU-51 | Les pages d’administration et les exports sont refusés aux visiteurs anonymes et aux praticiens ; l’export de recherche est aussi refusé aux administrateurs ; le gestionnaire de données n’accède qu’à son espace. | H | `access.integration › anonymous visitors cannot render any admin page or download the export` ; `› practitioners cannot access admin pages, including direct links and exports` |
 | ETU-52 | Les liens patients et les liens de rappel sont des jetons à haute entropie dont seule l’empreinte est stockée. | H | Revue de code (`lib/tokens.ts`) |
 
 ## Contrôles manuels

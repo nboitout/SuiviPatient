@@ -4,6 +4,7 @@ import { useRegistryForm } from "./useRegistryForm";
 import {
   acknowledgeAdverseEventAction,
   addInvestigatorAction,
+  lockStudyAction,
   setInvestigatorActiveAction,
   updateStudyAction,
   type AdminStudyState,
@@ -130,5 +131,40 @@ export function AcknowledgeAdverseEventForm({
       </button>
       {state.error ? <span className="field-error">{state.error}</span> : null}
     </form>
+  );
+}
+
+export function LockStudyForm({ code }: { code: string }) {
+  const { state, submit, pending } = useRegistryForm<AdminStudyState>(lockStudyAction, {});
+  if (state.ok)
+    return (
+      <p className="notice notice-info" role="status">
+        Étude verrouillée. L’empreinte de l’instantané est enregistrée.
+      </p>
+    );
+  return (
+    <details>
+      <summary>Verrouiller l’étude</summary>
+      <form onSubmit={submit} className="registry-following">
+        <p className="muted">
+          À faire une fois le recueil terminé et les corrections traitées. Plus aucune
+          donnée de l’étude ne pourra être saisie ni corrigée : séances, réponses,
+          événements, corrections, retraits. L’empreinte SHA-256 de l’export est
+          conservée pour prouver que les données analysées sont celles du verrouillage.
+          Le verrouillage ne peut pas être annulé depuis l’application.
+        </p>
+        <Field id="lock-confirm" label={`Saisissez « ${code} » pour confirmer`}>
+          <input id="lock-confirm" name="confirm" required autoComplete="off" />
+        </Field>
+        {state.error ? (
+          <p className="notice notice-danger" role="alert">
+            {state.error}
+          </p>
+        ) : null}
+        <button className="btn btn-danger" disabled={pending}>
+          {pending ? "Verrouillage…" : "Verrouiller définitivement"}
+        </button>
+      </form>
+    </details>
   );
 }

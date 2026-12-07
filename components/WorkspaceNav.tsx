@@ -20,20 +20,32 @@ const practitionerLinks = [
   ["/praticien/compte", "Mon compte"],
 ];
 
+const dataLinks = [
+  ["/donnees", "Export de l’étude"],
+  ["/donnees/compte", "Mon compte"],
+];
+
+export type WorkspaceMode = "admin" | "practitioner" | "data";
+const NAV_LABELS: Record<WorkspaceMode, string> = {
+  admin: "Navigation administration",
+  practitioner: "Navigation praticien",
+  data: "Navigation données de recherche",
+};
+
 export default function WorkspaceNav({
   mode,
   showStudy = false,
 }: {
-  mode: "admin" | "practitioner";
+  mode: WorkspaceMode;
   // Lien « Étude » réservé aux investigateurs déclarés.
   showStudy?: boolean;
 }) {
   const pathname = usePathname();
-  const links = (mode === "admin" ? adminLinks : practitionerLinks)
+  const links = (mode === "admin" ? adminLinks : mode === "data" ? dataLinks : practitionerLinks)
     .filter(([, , flag]) => flag !== "study" || showStudy)
     .map(([href, label], i) => [href, label, String(i + 1).padStart(2, "0")]);
   return (
-    <nav className="workspace-nav" aria-label={mode === "admin" ? "Navigation administration" : "Navigation praticien"}>
+    <nav className="workspace-nav" aria-label={NAV_LABELS[mode]}>
       {links.map(([href, label, number], i) => {
         const patientDetail = mode === "practitioner" && href === "/praticien/patients" && /^\/praticien\/(patient|episode)\//.test(pathname);
         const active = pathname === href || (i > 0 && pathname.startsWith(`${href}/`)) || patientDetail;

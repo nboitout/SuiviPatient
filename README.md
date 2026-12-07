@@ -5,13 +5,14 @@ conforme aux spécifications fonctionnelles V1.0 (registre observationnel : suiv
 l'évolution ressentie, de la tolérance et des signaux de sécurité — **pas un outil de
 diagnostic**).
 
-## Les trois espaces
+## Les espaces
 
 | Espace | URL | Description |
 |---|---|---|
 | **Patient** | `/s/[jeton]` | Sans installation ni compte : note d'information, consentement granulaire, questionnaires T0 / J2 / J21, messages de sécurité. Opt-out des rappels sur `/s/[jeton]/stop`. |
 | **Praticien** | `/praticien` | Connexion, tableau de bord, création de suivi avec lien sécurisé + QR code, fiche épisode avec courbes d'évolution, boîte d'alertes avec workflow de qualification. |
-| **Institut** | `/admin` | Gestion des praticiens, observatoire réseau agrégé (cellules < 5 masquées), export CSV agrégé journalisé, journal d'audit. |
+| **Institut** | `/admin` | Gestion des praticiens, observatoire réseau agrégé (cellules < 5 masquées), export CSV agrégé journalisé, journal d'audit, pilotage de l'étude PELVIS-ROP. |
+| **Données de recherche** | `/donnees` | Rôle gestionnaire de données : export pseudonymisé de l'étude (tables, manifeste, dictionnaire). Connexion par `/admin/login`. |
 
 ## Démarrage rapide
 
@@ -30,7 +31,8 @@ npm run dev
 Comptes de démonstration (seed) :
 
 - **Admin** : `admin@rop-institut.fr` / `demo1234`
-- **Praticien** : `praticien@exemple.fr` / `demo1234`
+- **Praticien** : `praticien@exemple.fr` / `demo1234` (investigateur de l’étude PELVIS-ROP)
+- **Gestionnaire de données** : `donnees@rop-institut.fr` / `demo1234`
 
 Parcours de démo : connectez-vous comme praticien → « Créer un suivi » → ouvrez le lien
 généré dans un onglet privé (vue patient, idéalement en mode mobile) → répondez au T0 →
@@ -150,6 +152,38 @@ parcours réels et ne modifient pas les droits d’accès.
 Chaque séance conserve le profil applicable à sa date. Une modification ultérieure du profil ne modifie pas les séances enregistrées. Les coordonnées et les consentements restent rattachés à l’épisode.
 
 **Base existante :** lire [la procédure de migration](docs/registre-longitudinal.md) avant déploiement. Ne pas utiliser `db:push` pour cette mise à niveau : la migration SQL conserve les anciennes séances et leurs liens patients.
+
+## Étude PELVIS-ROP (registre prospectif)
+
+Couche d’étude ajoutée au suivi de routine, qui reste inchangé. Le protocole est
+décrit dans [docs/protocole-pelvis-rop.md](docs/protocole-pelvis-rop.md) ; les
+valeurs encore à arbitrer sont listées dans `/admin/etudes`.
+
+- **Investigateurs** : déclarés dans `/admin/etudes`, ils acceptent le protocole dans
+  `/praticien/etude`, tiennent le journal de pré-inclusion et incluent un patient depuis
+  « Créer un suivi » (éligibilité, confirmation médicale, information du patient).
+- **Patient** : accord de participation en ligne, questionnaires validés et carnets selon
+  le calendrier du protocole. Les instruments sous licence restent bloqués en production
+  tant que leur texte officiel n’est pas saisi et vérifié.
+- **Séances** : codées avec le catalogue des territoires actif
+  (`npm run db:seed-catalogue`, puis activation dans `/admin/etudes/territoires`) et la
+  check-list de fidélité. Le degré du gradient est dérivé du catalogue, jamais saisi.
+- **Sécurité** : qualification des événements indésirables depuis la fiche épisode ou
+  une alerte ; un événement grave prévient `VIGILANCE_EMAIL` et reste signalé dans
+  l’administration jusqu’à sa prise en compte.
+- **Intégrité** : corrections tracées champ par champ (ancienne valeur, motif, auteur),
+  retrait avec motif et devenir des données, verrouillage de l’étude avec empreinte
+  SHA-256 de l’export.
+- **Tâches planifiées** : `POST /api/jobs/tick` avec `Authorization: Bearer $JOBS_SECRET`,
+  à appeler toutes les heures par le planificateur de l’hébergeur (ouverture et
+  expiration des questionnaires, rappels, clôture des suivis à J180).
+- **Export de recherche** : réservé au rôle gestionnaire de données
+  (`npm run create-data-manager -- email "Nom" "MotDePasse"`), depuis `/donnees`. Archive
+  ZIP de tables CSV longues, `manifest.csv` (versions, effectifs, SHA-256) et
+  `dictionary.csv`. Sujets sans accord actif ou opposés à l’utilisation de leurs données
+  exclus ; aucun texte libre ; dates en jours d’étude.
+- **Validation** : [plan de validation](docs/validation/plan-de-validation.md) et
+  [journal des exécutions](docs/validation/journal-des-executions.md).
 
 ### Démonstration locale sans Docker
 

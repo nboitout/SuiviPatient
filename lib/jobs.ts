@@ -69,9 +69,20 @@ function reminderText(link: string) {
   ].join("\n");
 }
 
+// Une étude verrouillée est figée : les tâches planifiées ne changent plus,
+// pour que l'export reste identique à l'instantané du verrouillage.
+const NOT_LOCKED = {
+  episode: { NOT: { enrolment: { is: { study: { status: "LOCKED" as const } } } } },
+};
+
 async function expireTasks(now: Date) {
   const expiring = await prisma.formTask.findMany({
-    where: { status: { in: ["SCHEDULED", "OPEN"] }, closesAt: { lte: now }, response: null },
+    where: {
+      status: { in: ["SCHEDULED", "OPEN"] },
+      closesAt: { lte: now },
+      response: null,
+      ...NOT_LOCKED,
+    },
     include: { episode: { select: { enrolment: { select: { studyIndication: true } } } } },
   });
   if (expiring.length === 0) return { expired: 0, alerts: 0 };
@@ -111,6 +122,7 @@ async function openTasks(now: Date) {
       status: "SCHEDULED",
       openFrom: { lte: now },
       OR: [{ closesAt: null }, { closesAt: { gt: now } }],
+      ...NOT_LOCKED,
     },
     data: { status: "OPEN" },
   });
@@ -245,6 +257,7 @@ async function closeEnrolments() {
   const enrolments = await prisma.studyEnrolment.findMany({
     where: {
       status: "ENROLLED",
+      study: { status: { not: "LOCKED" } },
       episode: { formTasks: { some: { kind: "STUDY_D180", status: "EXPIRED" } } },
     },
     include: {

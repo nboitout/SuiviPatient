@@ -19,6 +19,8 @@ datasource db {
 enum Role {
   PRACTITIONER
   ADMIN
+  // Équipe de recherche : export des tables de l'étude, rien d'autre.
+  DATA_MANAGER
 }
 
 enum CertificationStatus {
