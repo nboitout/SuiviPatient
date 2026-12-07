@@ -154,3 +154,43 @@ export async function activateCatalogAction(catalogVersionId: string): Promise<v
   });
   revalidatePath("/admin/etudes/territoires");
 }
+
+// Prise en compte d'un événement indésirable grave par l'équipe de vigilance.
+export async function acknowledgeAdverseEventAction(
+  adverseEventId: string,
+  _previous: AdminStudyState,
+  form: FormData,
+): Promise<AdminStudyState> {
+  const admin = await requireAdmin();
+  try {
+    const notified = form.get("sponsorNotifiedOn");
+    const sponsorNotifiedAt =
+      notified && notified !== "" ? dateOnly(notified, "Date de notification du promoteur") : null;
+    await prisma.$transaction(async (tx) => {
+      const event = await tx.adverseEvent.findUnique({ where: { id: adverseEventId } });
+      if (!event) throw new RegistryValidationError("Événement introuvable.");
+      await tx.adverseEvent.update({
+        where: { id: adverseEventId },
+        data: {
+          vigilanceAcknowledgedAt: event.vigilanceAcknowledgedAt ?? new Date(),
+          vigilanceAcknowledgedById: event.vigilanceAcknowledgedById ?? admin.id,
+          ...(sponsorNotifiedAt ? { sponsorNotifiedAt } : {}),
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: admin.id,
+          action: "ACKNOWLEDGE_ADVERSE_EVENT",
+          objectType: "AdverseEvent",
+          objectId: adverseEventId,
+          detail: sponsorNotifiedAt ? "promoteur notifié" : undefined,
+        },
+      });
+    });
+  } catch (error) {
+    return message(error);
+  }
+  revalidatePath("/admin/etudes/vigilance");
+  revalidatePath("/admin", "layout");
+  return { ok: true };
+}

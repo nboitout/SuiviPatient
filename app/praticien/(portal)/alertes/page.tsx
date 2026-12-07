@@ -23,8 +23,10 @@ function fetchAlerts(practitionerId: string) {
           id: true,
           mainIndication: true,
           patient: { select: { code: true } },
+          enrolment: { select: { id: true } },
         },
       },
+      adverseEvent: { select: { id: true } },
     },
   });
 }
@@ -67,6 +69,17 @@ function AlertTable({
                 </Link>
               </td>
               <td>
+                {a.episode.enrolment && !a.adverseEvent ? (
+                  <p style={{ margin: "0 0 6px" }}>
+                    <Link href={`/praticien/episode/${a.episode.id}/evenement?alerte=${a.id}`}>
+                      Qualifier en événement indésirable
+                    </Link>
+                  </p>
+                ) : a.adverseEvent ? (
+                  <p className="muted" style={{ margin: "0 0 6px" }}>
+                    Qualifiée en événement indésirable
+                  </p>
+                ) : null}
                 {actionable ? (
                   <AlertActions alertId={a.id} current={a.status} />
                 ) : (

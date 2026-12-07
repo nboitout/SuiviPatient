@@ -5,6 +5,7 @@ import { requirePractitioner } from "@/lib/auth";
 import { RegistryValidationError } from "@/lib/registry";
 import { parseScreening } from "@/lib/studies/enrolment";
 import { acceptStudyProtocol, recordScreening } from "@/lib/studies/records";
+import { parseAdverseEvent, recordAdverseEvent } from "@/lib/adverse-events";
 
 export interface StudyActionState {
   error?: string;
@@ -33,4 +34,21 @@ export async function recordScreeningAction(
   }
   revalidatePath("/praticien/etude");
   return { ok: true, saved: (previous.saved ?? 0) + 1 };
+}
+
+export async function recordAdverseEventAction(
+  episodeId: string,
+  _previous: StudyActionState,
+  form: FormData,
+): Promise<StudyActionState> {
+  const user = await requirePractitioner();
+  try {
+    await recordAdverseEvent(user.id, episodeId, parseAdverseEvent(form));
+  } catch (error) {
+    if (error instanceof RegistryValidationError) return { error: error.message };
+    throw error;
+  }
+  revalidatePath(`/praticien/episode/${episodeId}`);
+  revalidatePath("/praticien/alertes");
+  return { ok: true };
 }

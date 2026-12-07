@@ -41,16 +41,18 @@ model User {
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
 
-  episodes             Episode[]
-  sessions             AuthSession[]
-  auditLogs            AuditLog[]
-  alerts               Alert[]                      @relation("AlertReviewer")
-  patients             Patient[]
-  profileVersions      PractitionerProfileVersion[]
-  certificationHistory CertificationEvent[]
-  treatmentSessions    TreatmentSession[]
-  studyInvestigations  StudyInvestigator[]
-  screeningEntries     ScreeningLogEntry[]
+  episodes                  Episode[]
+  sessions                  AuthSession[]
+  auditLogs                 AuditLog[]
+  alerts                    Alert[]                      @relation("AlertReviewer")
+  patients                  Patient[]
+  profileVersions           PractitionerProfileVersion[]
+  certificationHistory      CertificationEvent[]
+  treatmentSessions         TreatmentSession[]
+  studyInvestigations       StudyInvestigator[]
+  screeningEntries          ScreeningLogEntry[]
+  adverseEventsRecorded     AdverseEvent[]               @relation("AdverseEventRecorder")
+  adverseEventsAcknowledged AdverseEvent[]               @relation("AdverseEventAcknowledger")
 }
 
 // Append-only versions: later profile edits never rewrite session history.
@@ -174,6 +176,7 @@ model Episode {
   treatmentSessions TreatmentSession[]
   enrolment         StudyEnrolment?
   accessTokens      AccessToken[]
+  adverseEvents     AdverseEvent[]
 
   @@unique([id, practitionerId])
   @@index([patientId, startedAt])
@@ -212,6 +215,7 @@ model TreatmentSession {
   // Part des éléments essentiels réalisés (0 à 1).
   coreAdherence                Float?
   zones                        SessionZoneTreatment[]
+  adverseEvents                AdverseEvent[]
 
   @@unique([episodeId, sessionIndex])
   @@index([practitionerId, performedAt])
@@ -423,17 +427,18 @@ enum AlertStatus {
 }
 
 model Alert {
-  id         String        @id @default(cuid())
-  episodeId  String
-  episode    Episode       @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  type       AlertType
-  severity   AlertSeverity
-  status     AlertStatus   @default(NEW)
-  detail     String?
-  createdAt  DateTime      @default(now())
-  reviewedAt DateTime?
-  reviewerId String?
-  reviewer   User?         @relation("AlertReviewer", fields: [reviewerId], references: [id])
+  id           String        @id @default(cuid())
+  episodeId    String
+  episode      Episode       @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  type         AlertType
+  severity     AlertSeverity
+  status       AlertStatus   @default(NEW)
+  detail       String?
+  createdAt    DateTime      @default(now())
+  reviewedAt   DateTime?
+  reviewerId   String?
+  reviewer     User?         @relation("AlertReviewer", fields: [reviewerId], references: [id])
+  adverseEvent AdverseEvent?
 
   @@index([episodeId])
   @@index([status])
@@ -616,4 +621,62 @@ model ProtocolDeviation {
   detectedAt  DateTime       @default(now())
 
   @@index([enrolmentId])
+}
+
+// ---------- Événements indésirables (épisodes d'étude) ----------
+
+enum AdverseEventSeverity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+enum AdverseEventRelatedness {
+  NOT_RELATED
+  UNLIKELY
+  POSSIBLE
+  PROBABLE
+  CERTAIN
+}
+
+enum AdverseEventOutcome {
+  RECOVERED
+  RECOVERING
+  NOT_RECOVERED
+  RECOVERED_WITH_SEQUELAE
+  FATAL
+  UNKNOWN
+}
+
+model AdverseEvent {
+  id                        String                  @id @default(cuid())
+  episodeId                 String
+  episode                   Episode                 @relation(fields: [episodeId], references: [id])
+  sessionId                 String?
+  session                   TreatmentSession?       @relation(fields: [sessionId], references: [id])
+  alertId                   String?                 @unique
+  alert                     Alert?                  @relation(fields: [alertId], references: [id])
+  onsetDate                 DateTime                @db.Date
+  // Texte libre sans identifiant ; exclu de l'export de recherche.
+  description               String
+  serious                   Boolean
+  // Critères de gravité (ICH E2A), liste de codes.
+  seriousCriteria           Json?
+  severity                  AdverseEventSeverity
+  relatedness               AdverseEventRelatedness
+  actionTaken               String
+  outcome                   AdverseEventOutcome
+  resolvedOn                DateTime?               @db.Date
+  recordedById              String
+  recordedBy                User                    @relation("AdverseEventRecorder", fields: [recordedById], references: [id])
+  recordedAt                DateTime                @default(now())
+  updatedAt                 DateTime                @updatedAt
+  // Vigilance : prise en compte par l'équipe de recherche, notification du promoteur.
+  vigilanceAcknowledgedAt   DateTime?
+  vigilanceAcknowledgedById String?
+  vigilanceAcknowledgedBy   User?                   @relation("AdverseEventAcknowledger", fields: [vigilanceAcknowledgedById], references: [id])
+  sponsorNotifiedAt         DateTime?
+
+  @@index([episodeId])
+  @@index([serious, vigilanceAcknowledgedAt])
 }

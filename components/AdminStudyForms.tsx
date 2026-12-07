@@ -2,6 +2,7 @@
 
 import { useRegistryForm } from "./useRegistryForm";
 import {
+  acknowledgeAdverseEventAction,
   addInvestigatorAction,
   setInvestigatorActiveAction,
   updateStudyAction,
@@ -101,6 +102,33 @@ export function InvestigatorToggle({ id, active }: { id: string; active: boolean
       <button className="btn btn-secondary btn-small" type="submit">
         {active ? "Désactiver" : "Réactiver"}
       </button>
+    </form>
+  );
+}
+
+export function AcknowledgeAdverseEventForm({
+  id,
+  acknowledged,
+  today,
+}: {
+  id: string;
+  acknowledged: boolean;
+  today: string;
+}) {
+  const { state, submit, pending } = useRegistryForm<AdminStudyState>(
+    acknowledgeAdverseEventAction.bind(null, id),
+    {},
+  );
+  return (
+    <form onSubmit={submit} className="action-row">
+      <label className="choice-inline">
+        Promoteur notifié le{" "}
+        <input type="date" name="sponsorNotifiedOn" max={today} style={{ width: "auto" }} />
+      </label>
+      <button className="btn btn-small" disabled={pending}>
+        {acknowledged ? "Enregistrer" : "Prendre en compte"}
+      </button>
+      {state.error ? <span className="field-error">{state.error}</span> : null}
     </form>
   );
 }

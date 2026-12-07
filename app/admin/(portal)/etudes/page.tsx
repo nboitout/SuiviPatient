@@ -187,6 +187,10 @@ export default async function AdminStudiesPage() {
             : "Aucun catalogue actif : les séances d’étude ne peuvent pas encore être enregistrées."}{" "}
           <Link href="/admin/etudes/territoires">Voir et gérer les versions</Link>
         </p>
+        <h2>Vigilance</h2>
+        <p>
+          <Link href="/admin/etudes/vigilance">Événements indésirables déclarés</Link>
+        </p>
       </div>
 
       <div className="card">

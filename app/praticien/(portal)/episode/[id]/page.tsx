@@ -7,6 +7,11 @@ import { INDICATION_LABELS, taskLabel } from "@/lib/episodes";
 import { FORMS, type FieldDef, type FormDef } from "@/lib/questionnaires";
 import { resolveTaskForm } from "@/lib/studies/forms";
 import {
+  AE_OUTCOME,
+  AE_RELATEDNESS,
+  AE_SEVERITY,
+} from "@/lib/adverse-event-labels";
+import {
   DEVIATION_LABELS,
   ENROLMENT_STATUS_LABELS,
   STUDY_INDICATION_LABELS,
@@ -54,6 +59,7 @@ export default async function EpisodePage({
           deviations: { orderBy: { detectedAt: "asc" } },
         },
       },
+      adverseEvents: { orderBy: { onsetDate: "asc" } },
       alerts: { orderBy: { createdAt: "desc" } },
       contact: true,
       consents: { orderBy: { grantedAt: "asc" } },
@@ -245,6 +251,47 @@ export default async function EpisodePage({
               </dd>
             </div>
           </dl>
+          <h3>Événements indésirables ({episode.adverseEvents.length})</h3>
+          {episode.adverseEvents.length > 0 ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Début</th>
+                    <th>Description</th>
+                    <th>Intensité</th>
+                    <th>Lien</th>
+                    <th>Évolution</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {episode.adverseEvents.map((ae) => (
+                    <tr key={ae.id}>
+                      <td>
+                        {ae.onsetDate.toLocaleDateString("fr-FR", { timeZone: "UTC" })}
+                        {ae.serious ? (
+                          <span className="badge badge-high" style={{ marginLeft: 6 }}>
+                            Grave
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{ae.description}</td>
+                      <td>{AE_SEVERITY[ae.severity].split(" :")[0]}</td>
+                      <td>{AE_RELATEDNESS[ae.relatedness]}</td>
+                      <td>{AE_OUTCOME[ae.outcome]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {enrolment.study.status !== "LOCKED" ? (
+            <p>
+              <Link className="btn btn-secondary" href={`/praticien/episode/${id}/evenement`}>
+                Déclarer un événement indésirable
+              </Link>
+            </p>
+          ) : null}
           {enrolment.deviations.length > 0 ? (
             <>
               <h3>Écarts au protocole consignés</h3>
