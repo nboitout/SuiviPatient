@@ -6,8 +6,9 @@ import QRCode from "qrcode";
 import { prisma } from "@/lib/db";
 import { login, logout, currentUser, requirePractitioner } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { createCareEpisode } from "@/lib/registry-records";
+import { createCareEpisode, linkLifetimeDays } from "@/lib/registry-records";
 import { parseEpisode, RegistryValidationError } from "@/lib/registry";
+import { parseEnrolment } from "@/lib/studies/enrolment";
 import { generateToken, hashToken } from "@/lib/tokens";
 import type { AlertStatus } from "@prisma/client";
 
@@ -100,6 +101,8 @@ export interface CreateEpisodeState {
   link?: string;
   qrDataUrl?: string;
   episodeId?: string;
+  linkDays?: number;
+  subjectRef?: string;
 }
 
 export async function createEpisodeAction(
@@ -119,7 +122,11 @@ export async function createEpisodeAction(
 
   let result;
   try {
-    result = await createCareEpisode(user.id, parseEpisode(formData));
+    result = await createCareEpisode(
+      user.id,
+      parseEpisode(formData),
+      parseEnrolment(formData),
+    );
   } catch (error) {
     if (error instanceof RegistryValidationError)
       return { error: error.message };
@@ -128,12 +135,23 @@ export async function createEpisodeAction(
   const { episode, token } = result;
   revalidatePath("/praticien");
   revalidatePath("/praticien/patients");
+  revalidatePath("/praticien/etude");
   revalidatePath(`/praticien/patient/${episode.patientId}`);
 
   const base = process.env.APP_BASE_URL ?? "http://localhost:3000";
   const link = `${base}/s/${token}`;
   const qrDataUrl = await QRCode.toDataURL(link, { width: 280, margin: 2 });
-  return { link, qrDataUrl, episodeId: episode.id };
+  const enrolment = await prisma.studyEnrolment.findUnique({
+    where: { episodeId: episode.id },
+    select: { subjectRef: true },
+  });
+  return {
+    link,
+    qrDataUrl,
+    episodeId: episode.id,
+    linkDays: linkLifetimeDays(Boolean(enrolment)),
+    subjectRef: enrolment?.subjectRef,
+  };
 }
 
 export async function updateAlertAction(
@@ -184,7 +202,10 @@ export async function regenerateLinkAction(
   _prev: RegenerateLinkState,
 ): Promise<RegenerateLinkState> {
   const user = await requirePractitioner();
-  const episode = await prisma.episode.findUnique({ where: { id: episodeId } });
+  const episode = await prisma.episode.findUnique({
+    where: { id: episodeId },
+    include: { enrolment: { select: { id: true } } },
+  });
   if (!episode || episode.practitionerId !== user.id) {
     await logAudit(user.id, "REGENERATE_LINK", {
       objectId: episodeId,
@@ -197,7 +218,9 @@ export async function regenerateLinkAction(
     where: { id: episodeId },
     data: {
       tokenHash: hashToken(token),
-      linkExpiresAt: new Date(Date.now() + 45 * 86400 * 1000),
+      linkExpiresAt: new Date(
+        Date.now() + linkLifetimeDays(Boolean(episode.enrolment)) * 86400 * 1000,
+      ),
     },
   });
   await logAudit(user.id, "REGENERATE_LINK", {

@@ -95,10 +95,30 @@ export function evaluateD21(answers: Answers): AlertCandidate[] {
   return alerts;
 }
 
+// Questionnaires d'étude : impression globale de changement (PGIC 6 ou 7 =
+// aggravation) aux bilans ; le contrôle initial reprend celui du T0.
+export function evaluateStudyFollowUp(kind: string, answers: Answers): AlertCandidate[] {
+  const pgic = Number(answers["PGIC.q1"]);
+  if (pgic !== 6 && pgic !== 7) return [];
+  return [
+    {
+      type: "STRONG_WORSENING",
+      severity: pgic === 7 ? "HIGH" : "MEDIUM",
+      detail: `Impression globale de changement : aggravation (${pgic}/7) au ${kind}.`,
+      patientMessage: MSG_WORSENING,
+    },
+  ];
+}
+
 export function evaluate(kind: string, answers: Answers): AlertCandidate[] {
   switch (kind) {
     case "T0":
+    case "STUDY_T0":
       return evaluateT0(answers);
+    case "STUDY_EOC":
+    case "STUDY_D90":
+    case "STUDY_D180":
+      return evaluateStudyFollowUp(kind, answers);
     case "D2":
       return evaluateD2(answers);
     case "D21":
@@ -115,6 +135,7 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   URGENT_CARE: "Avis médical / soins urgents",
   HIGH_REACTION_INTENSITY: "Réaction intense",
   INCOMPLETE_D21: "Bilan J21 non complété",
+  INCOMPLETE_STUDY_TIMEPOINT: "Échéance d’étude non complétée",
 };
 
 export const ALERT_STATUS_LABELS: Record<string, string> = {

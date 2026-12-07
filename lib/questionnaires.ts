@@ -13,7 +13,9 @@ export type FieldType =
   | "yesno"
   | "yesnona"
   | "yesnoongoing"
-  | "text";
+  | "text"
+  | "numeric" // entier borné (carnets, comptages)
+  | "date"; // date civile AAAA-MM-JJ, passée ou du jour
 
 export interface FieldDef {
   id: string;
@@ -25,17 +27,29 @@ export interface FieldDef {
   minLabel?: string; // libellé du 0 pour les échelles
   maxLabel?: string; // libellé du 10
   maxLength?: number;
+  min?: number; // bornes des champs numériques
+  max?: number;
+  unit?: string;
+  // Regroupement à l'affichage (questionnaires composés d'instruments).
+  section?: string;
+  sectionIntro?: string;
   // Logique conditionnelle simple (6.1) : champ affiché si
   // answers[dependsOn.field] === value ou inclus dans values
   showIf?: { field: string; values: string[] };
 }
 
 export interface FormDef {
-  kind: "T0" | "D2" | "D21";
+  kind: string;
   title: string;
   intro: string;
   estimated: string;
   fields: FieldDef[];
+  // Version enregistrée avec la réponse (QUESTIONNAIRE_VERSION par défaut).
+  version?: string;
+  // Questionnaires d'étude : instruments composant le formulaire.
+  instruments?: { code: string; version: string }[];
+  // Mention affichée quand des libellés provisoires sont utilisés.
+  draftNotice?: string;
 }
 
 export const INDICATIONS = [
@@ -64,7 +78,7 @@ export const RED_FLAGS = [
   { value: "aucun", label: "Aucun de ces signes" },
 ];
 
-const CHANGE_7 = [
+export const CHANGE_7 = [
   { value: "beaucoup_mieux", label: "Beaucoup mieux" },
   { value: "mieux", label: "Mieux" },
   { value: "un_peu_mieux", label: "Un peu mieux" },
@@ -358,6 +372,17 @@ export function isFieldVisible(field: FieldDef, answers: Answers): boolean {
   return typeof v === "string" && field.showIf.values.includes(v);
 }
 
+// Date civile valide, ni future ni antérieure de plus de 120 jours.
+export function isRecentCivilDate(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const time = new Date(`${v}T00:00:00.000Z`).getTime();
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== v)
+    return false;
+  const today = new Date().toISOString().slice(0, 10);
+  const oldest = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+  return v <= today && v >= oldest;
+}
+
 // Validation serveur : champs requis visibles remplis, valeurs conformes.
 export function validateAnswers(form: FormDef, answers: Answers): string[] {
   const errors: string[] = [];
@@ -374,6 +399,18 @@ export function validateAnswers(form: FormDef, answers: Answers): string[] {
     if (field.type === "scale010") {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0 || n > 10) errors.push(field.id);
+    }
+    if (field.type === "numeric") {
+      const n = typeof v === "number" ? v : Number.NaN;
+      if (
+        !Number.isInteger(n) ||
+        n < (field.min ?? 0) ||
+        n > (field.max ?? 1000)
+      )
+        errors.push(field.id);
+    }
+    if (field.type === "date") {
+      if (!isRecentCivilDate(v)) errors.push(field.id);
     }
     if (field.type === "text" && typeof v === "string" && v.length > (field.maxLength ?? 500)) {
       errors.push(field.id);

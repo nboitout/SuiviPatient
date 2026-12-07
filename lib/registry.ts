@@ -1,6 +1,7 @@
 // Shared vocabulary and strict validation for practitioner-entered records.
 // These labels describe observations, not validated anatomical correspondences.
 import { AGE_BANDS, INDICATIONS } from "./questionnaires";
+import { isTime } from "./studies/time";
 
 export const PRACTICE_SETTINGS = {
   cabinet: "Cabinet individuel",
@@ -79,6 +80,11 @@ export interface ZoneInput {
 export interface SessionInput {
   sessionIndex: number;
   performedAt: Date;
+  // Local start time (HH:MM, Paris); required for study sessions.
+  startTime: string | null;
+  // Study only: the practitioner records that session 1 took place before
+  // the baseline questionnaire (protocol deviation).
+  baselineMissingAck: boolean;
   protocolVersion: string;
   atlasVersion: string | null;
   durationMinutes: number;
@@ -88,15 +94,15 @@ export interface SessionInput {
   zones: ZoneInput[];
 }
 
-function fail(label: string): never {
+export function fail(label: string): never {
   throw new RegistryValidationError(`${label} : valeur manquante ou invalide.`);
 }
-function object(value: unknown): Record<string, unknown> {
+export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("Formulaire");
   return value as Record<string, unknown>;
 }
-function text(
+export function text(
   value: unknown,
   label: string,
   max: number,
@@ -111,7 +117,7 @@ function text(
   if (required && !result) fail(label);
   return result || null;
 }
-function choice(
+export function choice(
   value: unknown,
   choices: object,
   label: string,
@@ -121,7 +127,7 @@ function choice(
   if (result && !Object.hasOwn(choices, result)) fail(label);
   return result;
 }
-function integer(
+export function integer(
   value: unknown,
   label: string,
   min: number,
@@ -208,13 +214,21 @@ export function parseProfile(form: FormData): ProfileInput {
     trainings,
   };
 }
-export function parseSession(value: unknown): SessionInput {
+export function parseSession(
+  value: unknown,
+  options: { study?: boolean } = {},
+): SessionInput {
   const s = object(value);
   if (!Array.isArray(s.zones) || s.zones.length < 1 || s.zones.length > 20)
     fail("Zones traitées (1 à 20)");
+  const startTime = s.startTime == null || s.startTime === "" ? null : s.startTime;
+  if (startTime !== null && !isTime(startTime)) fail("Heure de début de séance");
+  if (options.study && startTime === null) fail("Heure de début de séance");
   return {
     sessionIndex: integer(s.sessionIndex, "Numéro de séance", 1, 1000)!,
     performedAt: dateOnly(s.performedAt, "Date de séance"),
+    startTime,
+    baselineMissingAck: options.study === true && s.baselineMissingAck === true,
     protocolVersion: text(
       s.protocolVersion,
       "Version du protocole",
@@ -268,6 +282,9 @@ export function parseEpisode(form: FormData) {
   const contactEmail = text(form.get("contactEmail"), "E-mail", 254);
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))
     fail("E-mail");
+  // An enrolled study episode is created before any treatment: the first
+  // session is recorded once the baseline questionnaire has been completed.
+  const studyMode = form.get("studyEnrol") === "on";
   if (form.get("contextConsent") !== "on")
     throw new RegistryValidationError(
       "Confirmez l’accord du patient pour consigner les informations de suivi.",
@@ -322,7 +339,9 @@ export function parseEpisode(form: FormData) {
       "Attentes du patient",
       500,
     ),
-    session: parseSession(readJson(form.get("session"), "Séance")),
+    session: studyMode
+      ? null
+      : parseSession(readJson(form.get("session"), "Séance")),
   };
 }
 

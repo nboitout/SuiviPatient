@@ -1,0 +1,124 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { prisma } from "@/lib/db";
+import { requireAdmin } from "@/lib/auth";
+import {
+  choice,
+  dateOnly,
+  integer,
+  RegistryValidationError,
+  text,
+} from "@/lib/registry";
+import { ensureStudy } from "@/lib/studies/records";
+import { blockingInstruments } from "@/lib/studies/readiness";
+
+export interface AdminStudyState {
+  error?: string;
+  ok?: boolean;
+}
+
+function message(error: unknown): AdminStudyState {
+  if (error instanceof RegistryValidationError) return { error: error.message };
+  throw error;
+}
+
+export async function updateStudyAction(
+  _previous: AdminStudyState,
+  form: FormData,
+): Promise<AdminStudyState> {
+  const admin = await requireAdmin();
+  try {
+    const study = await ensureStudy();
+    if (study.status === "LOCKED")
+      throw new RegistryValidationError("L’étude est verrouillée : elle ne peut plus être modifiée.");
+    const status = choice(form.get("status"), { DRAFT: 1, RECRUITING: 1 }, "Statut") as
+      | "DRAFT"
+      | "RECRUITING";
+    const targetN = integer(form.get("targetN") || null, "Effectif cible", 1, 100000, false);
+    const registrationRef = text(form.get("registrationRef"), "Enregistrement", 120, false);
+    if (status === "RECRUITING" && process.env.NODE_ENV === "production") {
+      const blocked = blockingInstruments();
+      if (blocked.length > 0)
+        throw new RegistryValidationError(
+          `Inclusions impossibles : instruments non prêts (${blocked.map((b) => b.name).join(", ")}).`,
+        );
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.study.update({
+        where: { id: study.id },
+        data: { status, targetN, registrationRef },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: admin.id,
+          action: "UPDATE_STUDY",
+          objectType: "Study",
+          objectId: study.id,
+          detail: `${status}${targetN ? ` N=${targetN}` : ""}${registrationRef ? ` ${registrationRef}` : ""}`,
+        },
+      });
+    });
+  } catch (error) {
+    return message(error);
+  }
+  revalidatePath("/admin/etudes");
+  return { ok: true };
+}
+
+export async function addInvestigatorAction(
+  _previous: AdminStudyState,
+  form: FormData,
+): Promise<AdminStudyState> {
+  const admin = await requireAdmin();
+  try {
+    const study = await ensureStudy();
+    const practitionerId = text(form.get("practitionerId"), "Praticien", 64, true)!;
+    const trainedOn = dateOnly(form.get("trainedOn"), "Date de formation au protocole");
+    await prisma.$transaction(async (tx) => {
+      const practitioner = await tx.user.findUnique({
+        where: { id: practitionerId, role: "PRACTITIONER" },
+      });
+      if (!practitioner) throw new RegistryValidationError("Praticien introuvable.");
+      const inv = await tx.studyInvestigator.upsert({
+        where: { studyId_practitionerId: { studyId: study.id, practitionerId } },
+        create: { studyId: study.id, practitionerId, trainedOn },
+        update: { trainedOn, active: true },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: admin.id,
+          action: "ADD_INVESTIGATOR",
+          objectType: "StudyInvestigator",
+          objectId: inv.id,
+        },
+      });
+    });
+  } catch (error) {
+    return message(error);
+  }
+  revalidatePath("/admin/etudes");
+  return { ok: true };
+}
+
+export async function setInvestigatorActiveAction(
+  investigatorId: string,
+  active: boolean,
+): Promise<void> {
+  const admin = await requireAdmin();
+  await prisma.$transaction(async (tx) => {
+    await tx.studyInvestigator.update({
+      where: { id: investigatorId },
+      data: { active },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: admin.id,
+        action: active ? "ACTIVATE_INVESTIGATOR" : "DEACTIVATE_INVESTIGATOR",
+        objectType: "StudyInvestigator",
+        objectId: investigatorId,
+      },
+    });
+  });
+  revalidatePath("/admin/etudes");
+}

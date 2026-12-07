@@ -20,9 +20,26 @@ export default async function NewSessionPage({
         orderBy: { sessionIndex: "desc" },
         take: 1,
       },
+      enrolment: { include: { study: { select: { status: true } } } },
+      responses: { where: { kind: "STUDY_T0" }, select: { id: true }, take: 1 },
     },
   });
   if (!episode || episode.status === "REVOKED") notFound();
+  const enrolment = episode.enrolment;
+  if (enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"))
+    return (
+      <>
+        <p>
+          <Link href={`/praticien/episode/${id}`}>← Revenir à l’épisode</Link>
+        </p>
+        <h1>Ajouter une séance</h1>
+        <p className="notice notice-info">
+          {enrolment.status === "WITHDRAWN"
+            ? "Ce patient est sorti de l’étude : aucune nouvelle séance ne peut être enregistrée dans cet épisode."
+            : "L’étude est verrouillée : les données ne peuvent plus être modifiées."}
+        </p>
+      </>
+    );
   return (
     <>
       <p>
@@ -43,6 +60,15 @@ export default async function NewSessionPage({
         nextIndex={(episode.treatmentSessions[0]?.sessionIndex ?? 0) + 1}
         today={new Date().toISOString().slice(0, 10)}
         protocolVersion={user.protocolVersion ?? "protocole-v1.0"}
+        study={
+          enrolment
+            ? {
+                subjectRef: enrolment.subjectRef,
+                firstSession: !enrolment.firstSessionOn,
+                baselineDone: episode.responses.length > 0,
+              }
+            : null
+        }
       />
     </>
   );

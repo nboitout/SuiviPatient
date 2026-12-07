@@ -49,6 +49,8 @@ model User {
   profileVersions      PractitionerProfileVersion[]
   certificationHistory CertificationEvent[]
   treatmentSessions    TreatmentSession[]
+  studyInvestigations  StudyInvestigator[]
+  screeningEntries     ScreeningLogEntry[]
 }
 
 // Append-only versions: later profile edits never rewrite session history.
@@ -170,6 +172,8 @@ model Episode {
   alerts            Alert[]
   reminderTasks     ReminderTask[]
   treatmentSessions TreatmentSession[]
+  enrolment         StudyEnrolment?
+  accessTokens      AccessToken[]
 
   @@unique([id, practitionerId])
   @@index([patientId, startedAt])
@@ -183,6 +187,9 @@ model TreatmentSession {
   practitioner                 User                        @relation(fields: [practitionerId], references: [id])
   sessionIndex                 Int
   performedAt                  DateTime                    @db.Date
+  // Heure de début (HH:MM, heure de Paris) : requise pour les séances d'étude
+  // afin de vérifier que la ligne de base précède l'exposition.
+  startTime                    String?
   protocolVersion              String?
   atlasVersion                 String?
   durationMinutes              Int?
@@ -226,6 +233,7 @@ enum ConsentType {
   OUTCOMES_MONITORING // traitement des réponses (obligatoire)
   CONTACT_REMINDERS // rappels e-mail/SMS (optionnel)
   AGGREGATED_RESEARCH // usage pseudonymisé/agrégé par l'institut (optionnel)
+  STUDY_PARTICIPATION // participation à une étude (registre PELVIS-ROP)
 }
 
 model ConsentRecord {
@@ -251,6 +259,14 @@ enum FormKind {
   D2
   D7
   D21
+  // Calendrier d'étude (PELVIS-ROP) : ligne de base, après séance 1,
+  // fin de cure, J90 et J180 ; carnets répétés (vessie, selles, cycle).
+  STUDY_T0
+  STUDY_S1
+  STUDY_EOC
+  STUDY_D90
+  STUDY_D180
+  DIARY
 }
 
 enum FormTaskStatus {
@@ -262,31 +278,57 @@ enum FormTaskStatus {
 }
 
 model FormTask {
-  id        String         @id @default(cuid())
-  episodeId String
-  episode   Episode        @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  kind      FormKind
-  dueAt     DateTime
-  openFrom  DateTime
-  status    FormTaskStatus @default(SCHEDULED)
-  createdAt DateTime       @default(now())
+  id         String         @id @default(cuid())
+  episodeId  String
+  episode    Episode        @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  kind       FormKind
+  // Rang de la tâche pour les recueils répétés (carnets) ; 1 sinon.
+  occurrence Int            @default(1)
+  diaryType  String?
+  diaryDay   Int?
+  dueAt      DateTime
+  openFrom   DateTime
+  // Fin de fenêtre : au-delà, la tâche expire (null = pas de fermeture).
+  closesAt   DateTime?
+  status     FormTaskStatus @default(SCHEDULED)
+  createdAt  DateTime       @default(now())
 
-  response QuestionnaireResponse?
+  response  QuestionnaireResponse?
+  reminders ReminderTask[]
 
-  @@unique([episodeId, kind])
+  @@unique([episodeId, kind, occurrence])
+  @@index([status, closesAt])
 }
 
 model QuestionnaireResponse {
-  id                   String   @id @default(cuid())
+  id                   String            @id @default(cuid())
   episodeId            String
-  episode              Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  formTaskId           String   @unique
-  formTask             FormTask @relation(fields: [formTaskId], references: [id])
+  episode              Episode           @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  formTaskId           String            @unique
+  formTask             FormTask          @relation(fields: [formTaskId], references: [id])
   kind                 FormKind
   questionnaireVersion String
   // Réponses brutes en JSON { fieldId: valeur } — versionnées (6.1)
   answers              String
-  submittedAt          DateTime @default(now())
+  submittedAt          DateTime          @default(now())
+  scores               InstrumentScore[]
+}
+
+// Scores calculés à la soumission ; les réponses brutes restent la source.
+model InstrumentScore {
+  id                String                @id @default(cuid())
+  responseId        String
+  response          QuestionnaireResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  instrumentCode    String
+  instrumentVersion String
+  scoringVersion    String
+  scale             String
+  value             Float?
+  missingItems      Int
+  computedAt        DateTime              @default(now())
+
+  @@unique([responseId, instrumentCode, scale])
+  @@index([instrumentCode, scale])
 }
 
 // ---------- Alertes ----------
@@ -298,6 +340,7 @@ enum AlertType {
   URGENT_CARE
   HIGH_REACTION_INTENSITY
   INCOMPLETE_D21
+  INCOMPLETE_STUDY_TIMEPOINT // échéance d'étude expirée sans réponse
 }
 
 enum AlertSeverity {
@@ -344,17 +387,33 @@ enum ReminderStatus {
 }
 
 model ReminderTask {
-  id        String         @id @default(cuid())
-  episodeId String
-  episode   Episode        @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  formKind  FormKind
-  channel   String // email | sms | manual
-  dueAt     DateTime
-  status    ReminderStatus @default(SCHEDULED)
-  sentAt    DateTime?
-  createdAt DateTime       @default(now())
+  id         String         @id @default(cuid())
+  episodeId  String
+  episode    Episode        @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  formTaskId String?
+  formTask   FormTask?      @relation(fields: [formTaskId], references: [id], onDelete: Cascade)
+  formKind   FormKind
+  channel    String // email | sms | manual
+  dueAt      DateTime
+  status     ReminderStatus @default(SCHEDULED)
+  sentAt     DateTime?
+  createdAt  DateTime       @default(now())
 
   @@index([status, dueAt])
+}
+
+// Liens d'accès supplémentaires envoyés dans les rappels : seul le hash est
+// stocké, comme pour le lien principal ; durée de vie courte.
+model AccessToken {
+  id        String   @id @default(cuid())
+  episodeId String
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  purpose   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([episodeId])
 }
 
 // ---------- Journal d'audit ----------
@@ -372,4 +431,126 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([action])
+}
+
+// ---------- Études (registre de recherche) ----------
+// Couche additive : un épisode de routine reste inchangé ; un épisode inclus
+// dans une étude porte une inscription (StudyEnrolment) et suit le calendrier
+// du protocole. Les valeurs du protocole sont versionnées dans lib/studies.
+
+enum StudyStatus {
+  DRAFT
+  RECRUITING
+  LOCKED
+}
+
+enum EnrolmentStatus {
+  ENROLLED
+  WITHDRAWN
+  COMPLETED
+  LOST_TO_FOLLOW_UP
+}
+
+enum ScreeningOutcome {
+  ENROLLED
+  DECLINED
+  INELIGIBLE
+  NOT_APPROACHED
+}
+
+model Study {
+  id              String              @id @default(cuid())
+  code            String              @unique
+  title           String
+  protocolVersion String
+  status          StudyStatus         @default(DRAFT)
+  targetN         Int?
+  registrationRef String?
+  lockedAt        DateTime?
+  lockedById      String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  investigators   StudyInvestigator[]
+  enrolments      StudyEnrolment[]
+  screening       ScreeningLogEntry[]
+}
+
+// Seuls les praticiens déclarés investigateurs voient les fonctions d'étude.
+model StudyInvestigator {
+  id                      String    @id @default(cuid())
+  studyId                 String
+  study                   Study     @relation(fields: [studyId], references: [id])
+  practitionerId          String
+  practitioner            User      @relation(fields: [practitionerId], references: [id])
+  trainedOn               DateTime? @db.Date
+  protocolVersionAccepted String?
+  protocolAcceptedAt      DateTime?
+  active                  Boolean   @default(true)
+  createdAt               DateTime  @default(now())
+
+  @@unique([studyId, practitionerId])
+}
+
+model StudyEnrolment {
+  id                    String              @id @default(cuid())
+  episodeId             String              @unique
+  episode               Episode             @relation(fields: [episodeId], references: [id])
+  studyId               String
+  study                 Study               @relation(fields: [studyId], references: [id])
+  // Identifiant de recherche, distinct du code patient vu par le praticien.
+  subjectRef            String              @unique
+  studyIndication       String
+  protocolVersion       String
+  eligibilityVersion    String
+  eligibility           Json
+  physicianConfirmation String
+  physicianConfirmedOn  DateTime?           @db.Date
+  consentAttestedAt     DateTime
+  enrolledAt            DateTime            @default(now())
+  enrolledById          String
+  status                EnrolmentStatus     @default(ENROLLED)
+  withdrawnAt           DateTime?
+  withdrawalReason      String?
+  // KEEP : données conservées ; ERASE : exclues des analyses (choix du patient).
+  dataRetention         String?
+  baselineSubmittedAt   DateTime?
+  firstSessionOn        DateTime?           @db.Date
+  cycleAnchor           DateTime?           @db.Date
+  cycleLengthDays       Int?
+  screeningEntry        ScreeningLogEntry?
+  deviations            ProtocolDeviation[]
+
+  @@index([studyId, status])
+}
+
+// Journal de pré-inclusion : aucun identifiant, sert au diagramme de flux.
+model ScreeningLogEntry {
+  id              String           @id @default(cuid())
+  studyId         String
+  study           Study            @relation(fields: [studyId], references: [id])
+  practitionerId  String
+  practitioner    User             @relation(fields: [practitionerId], references: [id])
+  screenedOn      DateTime         @db.Date
+  studyIndication String
+  outcome         ScreeningOutcome
+  reasonCode      String?
+  ageBand         String?
+  sex             String?
+  enrolmentId     String?          @unique
+  enrolment       StudyEnrolment?  @relation(fields: [enrolmentId], references: [id])
+  recordedAt      DateTime         @default(now())
+
+  @@index([studyId, practitionerId, screenedOn])
+}
+
+model ProtocolDeviation {
+  id          String         @id @default(cuid())
+  enrolmentId String
+  enrolment   StudyEnrolment @relation(fields: [enrolmentId], references: [id])
+  code        String
+  sessionId   String?
+  detail      String?
+  detectedAt  DateTime       @default(now())
+
+  @@index([enrolmentId])
 }

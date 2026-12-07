@@ -2,9 +2,10 @@ import Brand from "@/components/Brand";
 import WorkspaceNav from "@/components/WorkspaceNav";
 import { logoutAction } from "@/app/praticien/actions";
 
-export default function WorkspaceShell({ mode, fullName, children }: {
+export default function WorkspaceShell({ mode, fullName, showStudy = false, children }: {
   mode: "admin" | "practitioner";
   fullName: string;
+  showStudy?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -20,7 +21,7 @@ export default function WorkspaceShell({ mode, fullName, children }: {
       <div className="workspace-layout">
         <aside className="workspace-sidebar">
           <p className="eyebrow">{mode === "admin" ? "Administration" : "Mon espace praticien"}</p>
-          <WorkspaceNav mode={mode} />
+          <WorkspaceNav mode={mode} showStudy={showStudy} />
           <div className="workspace-note">
             {mode === "admin" ? <><strong>Une vue sur le réseau.</strong><p>Praticiens, activité et tendances collectives, dans un même espace.</p></> : <><strong>Un espace personnel.</strong><p>Retrouvez les dossiers et les réponses de vos patients.</p></>}
           </div>

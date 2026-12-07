@@ -7,7 +7,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test tests/registry.test.ts",
+    "test": "tsx --test tests/registry.test.ts tests/instruments.test.ts tests/study-schedule.test.ts tests/study-enrolment.test.ts",
     "test:integration": "tsx --test tests/registry.integration.test.ts",
     "test:access": "tsx --test tests/access.integration.test.ts",
     "db:migrate": "prisma migrate deploy",

@@ -3,6 +3,7 @@
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { requirePractitioner } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import {
   parseProfile,
   parseSession,
@@ -52,10 +53,16 @@ export async function addSessionAction(
 ): Promise<RegistryActionState> {
   const user = await requirePractitioner();
   try {
+    const enrolment = await prisma.studyEnrolment.findFirst({
+      where: { episodeId, episode: { practitionerId: user.id } },
+      select: { id: true },
+    });
     const { patientId } = await recordTreatmentSession(
       user.id,
       episodeId,
-      parseSession(readJson(form.get("session"), "Séance")),
+      parseSession(readJson(form.get("session"), "Séance"), {
+        study: Boolean(enrolment),
+      }),
     );
     revalidatePath(`/praticien/patient/${patientId}`);
   } catch (error) {

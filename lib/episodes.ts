@@ -1,18 +1,32 @@
 import "server-only";
 import { prisma } from "./db";
 import { hashToken } from "./tokens";
-import type { FormTask } from "@prisma/client";
 
+export { currentOpenTask, nextUpcomingTask } from "./studies/schedule";
+
+const EPISODE_INCLUDE = {
+  formTasks: { orderBy: { dueAt: "asc" as const } },
+  consents: true,
+  contact: true,
+  responses: { select: { kind: true, formTaskId: true } },
+  enrolment: { include: { study: { select: { status: true } } } },
+};
+
+// The main link, or a short-lived link sent in a reminder (hash only stored).
 export async function findEpisodeByToken(token: string) {
-  const episode = await prisma.episode.findUnique({
-    where: { tokenHash: hashToken(token) },
-    include: {
-      formTasks: { orderBy: { dueAt: "asc" } },
-      consents: true,
-      contact: true,
-      responses: { select: { kind: true } },
-    },
+  const tokenHash = hashToken(token);
+  let episode = await prisma.episode.findUnique({
+    where: { tokenHash },
+    include: EPISODE_INCLUDE,
   });
+  if (!episode) {
+    const access = await prisma.accessToken.findUnique({ where: { tokenHash } });
+    if (!access || access.expiresAt < new Date()) return null;
+    episode = await prisma.episode.findUnique({
+      where: { id: access.episodeId },
+      include: EPISODE_INCLUDE,
+    });
+  }
   if (!episode) return null;
   if (episode.status === "REVOKED") return null;
   if (episode.linkExpiresAt < new Date()) return null;
@@ -47,21 +61,6 @@ export async function scheduleFollowUps(episodeId: string, baselineDate: Date): 
   }
 }
 
-// Détermine quel formulaire présenter au patient qui ouvre son lien.
-export function currentOpenTask(tasks: FormTask[], completedKinds: string[]): FormTask | null {
-  const now = new Date();
-  const order = ["T0", "D2", "D21"];
-  const pending = tasks
-    .filter(
-      (t) =>
-        (t.status === "OPEN" || t.status === "SCHEDULED") &&
-        !completedKinds.includes(t.kind) &&
-        t.openFrom <= now
-    )
-    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  return pending[0] ?? null;
-}
-
 export const INDICATION_LABELS: Record<string, string> = {
   douleur_mobilite: "Douleur / mobilité",
   digestif: "Confort digestif",
@@ -79,4 +78,28 @@ export const FORM_KIND_LABELS: Record<string, string> = {
   D2: "Suivi 48 h (J2)",
   D7: "Suivi J7",
   D21: "Bilan 3 semaines (J21)",
+  STUDY_T0: "Questionnaire initial de l’étude",
+  STUDY_S1: "Après la séance 1",
+  STUDY_EOC: "Bilan de fin de cure",
+  STUDY_D90: "Bilan à 3 mois",
+  STUDY_D180: "Bilan à 6 mois",
+  DIARY: "Carnet",
 };
+
+const DIARY_LABELS: Record<string, string> = {
+  BLADDER: "Carnet mictionnel",
+  STOOL: "Carnet des selles",
+  CYCLE: "Carnet de cycle",
+};
+
+export function taskLabel(task: {
+  kind: string;
+  occurrence?: number;
+  diaryType?: string | null;
+  diaryDay?: number | null;
+}): string {
+  if (task.kind !== "DIARY") return FORM_KIND_LABELS[task.kind] ?? task.kind;
+  const base = DIARY_LABELS[task.diaryType ?? ""] ?? "Carnet";
+  if (task.diaryType === "BLADDER") return `${base}, jour ${task.diaryDay ?? 1}`;
+  return `${base} n° ${task.occurrence ?? 1}`;
+}

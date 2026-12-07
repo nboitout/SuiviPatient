@@ -9,8 +9,45 @@ import {
   type SessionInput,
   type parseEpisode,
 } from "./registry";
+import type { EnrolmentInput } from "./studies/enrolment";
+import { PELVIS_ROP } from "./studies/pelvis-rop";
+import {
+  createEnrolment,
+  requireInvestigator,
+  startStudyTreatment,
+} from "./studies/records";
+import { civilDate, localDateTimeToInstant } from "./studies/time";
 
 type EpisodeInput = ReturnType<typeof parseEpisode>;
+
+const ROUTINE_LINK_DAYS = 45;
+
+export function linkLifetimeDays(isStudy: boolean) {
+  return isStudy ? PELVIS_ROP.linkLifetimeDays : ROUTINE_LINK_DAYS;
+}
+
+// Writes to an enrolled episode stop once the study is locked or the
+// participant has withdrawn (adverse-event follow-up remains possible).
+export async function assertStudyWritable(
+  tx: Prisma.TransactionClient,
+  episodeId: string,
+  options: { adverseEvent?: boolean } = {},
+) {
+  const enrolment = await tx.studyEnrolment.findUnique({
+    where: { episodeId },
+    include: { study: { select: { status: true } } },
+  });
+  if (!enrolment) return null;
+  if (enrolment.study.status === "LOCKED")
+    throw new RegistryValidationError(
+      "L’étude est verrouillée : les données de cet épisode ne peuvent plus être modifiées.",
+    );
+  if (enrolment.status === "WITHDRAWN" && !options.adverseEvent)
+    throw new RegistryValidationError(
+      "Le patient s’est retiré de l’étude : seul le suivi d’un événement indésirable reste possible.",
+    );
+  return enrolment;
+}
 
 async function requireWriter(
   tx: Prisma.TransactionClient,
@@ -56,7 +93,8 @@ async function sessionData(
     throw new RegistryValidationError(
       "Complétez d’abord votre profil professionnel avec une date d’effet au plus tard à la date de cette séance (Mon compte).",
     );
-  const { zones, ...fields } = input;
+  const { zones, baselineMissingAck: _ack, ...fields } = input;
+  void _ack;
   if (
     zones.reduce((sum, zone) => sum + (zone.durationSeconds ?? 0), 0) >
     input.durationMinutes * 60
@@ -93,11 +131,21 @@ async function sessionData(
 export async function createCareEpisode(
   practitionerId: string,
   input: EpisodeInput,
+  enrolment: EnrolmentInput | null = null,
 ) {
   const token = generateToken();
   const now = new Date();
   const episode = await prisma.$transaction(async (tx) => {
     await requireWriter(tx, practitionerId);
+    const study = enrolment
+      ? await requireInvestigator(tx, practitionerId)
+      : null;
+    if (!enrolment && !input.session)
+      throw new RegistryValidationError("Séance : valeur manquante ou invalide.");
+    if (enrolment && input.session)
+      throw new RegistryValidationError(
+        "Un épisode d’étude est créé avant la première séance : elle sera saisie après le questionnaire initial.",
+      );
     const patient = input.patientId
       ? await tx.patient.findFirst({
           where: { id: input.patientId, practitionerId },
@@ -128,12 +176,24 @@ export async function createCareEpisode(
         patientId: patient.id,
         practitionerId,
         tokenHash: hashToken(token),
-        startedAt: session.performedAt,
+        startedAt: session?.performedAt ?? civilDate(now),
         contextConsentConfirmedAt: now,
-        linkExpiresAt: new Date(now.getTime() + 45 * 86400000),
-        formTasks: {
-          create: { kind: "T0", dueAt: now, openFrom: now, status: "OPEN" },
-        },
+        linkExpiresAt: new Date(
+          now.getTime() + linkLifetimeDays(Boolean(enrolment)) * 86400000,
+        ),
+        // Study episodes get the protocol schedule from createEnrolment.
+        ...(enrolment
+          ? {}
+          : {
+              formTasks: {
+                create: {
+                  kind: "T0" as const,
+                  dueAt: now,
+                  openFrom: now,
+                  status: "OPEN" as const,
+                },
+              },
+            }),
         ...(contactEmail
           ? {
               contact: {
@@ -143,12 +203,23 @@ export async function createCareEpisode(
           : {}),
       },
     });
-    await tx.treatmentSession.create({
-      data: {
-        ...(await sessionData(tx, practitionerId, session)),
+    if (session)
+      await tx.treatmentSession.create({
+        data: {
+          ...(await sessionData(tx, practitionerId, session)),
+          episodeId: created.id,
+        },
+      });
+    if (enrolment && study)
+      await createEnrolment(tx, {
+        studyId: study.id,
         episodeId: created.id,
-      },
-    });
+        practitionerId,
+        input: enrolment,
+        ageBand: input.ageBand,
+        sex: input.sex,
+        now,
+      });
     await tx.auditLog.create({
       data: {
         userId: practitionerId,
@@ -182,10 +253,28 @@ export async function recordTreatmentSession(
       throw new RegistryValidationError(
         "La séance ne peut pas précéder le début de cet épisode.",
       );
+    const enrolment = await assertStudyWritable(tx, episodeId);
+    if (enrolment && !input.startTime)
+      throw new RegistryValidationError(
+        "Heure de début de séance : valeur manquante ou invalide.",
+      );
     // A supplied index with a database unique constraint prevents duplicate submissions.
     const session = await tx.treatmentSession.create({
       data: { ...(await sessionData(tx, practitionerId, input)), episodeId },
     });
+    if (enrolment && !enrolment.firstSessionOn) {
+      const day = input.performedAt.toISOString().slice(0, 10);
+      await startStudyTreatment(tx, {
+        episodeId,
+        sessionId: session.id,
+        performedAt: input.performedAt,
+        sessionStart: input.startTime
+          ? localDateTimeToInstant(day, input.startTime)
+          : null,
+        baselineMissingAcknowledged: input.baselineMissingAck,
+        now: new Date(),
+      });
+    }
     await tx.auditLog.create({
       data: {
         userId: practitionerId,

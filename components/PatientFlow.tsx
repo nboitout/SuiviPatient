@@ -7,20 +7,52 @@ import { useState } from "react";
 import type { FormDef, FieldDef, Answers } from "@/lib/questionnaires";
 import { isFieldVisible } from "@/lib/questionnaires";
 
+export interface StudyConsentText {
+  version: string;
+  title: string;
+  paragraphs: string[];
+  checkbox: string;
+  draftNotice?: string;
+}
+
 type Props = { form: FormDef } & (
-  | { preview: true; token?: never; needsConsent?: never; hasContact?: never }
-  | { preview?: false; token: string; needsConsent: boolean; hasContact: boolean }
+  | {
+      preview: true;
+      token?: never;
+      taskId?: never;
+      needsConsent?: never;
+      studyConsent?: never;
+      hasContact?: never;
+    }
+  | {
+      preview?: false;
+      token: string;
+      taskId: string;
+      needsConsent: boolean;
+      // Épisode d'étude sans accord de participation enregistré.
+      studyConsent: StudyConsentText | null;
+      hasContact: boolean;
+    }
 );
 
 type Step = "consent" | "form" | "done";
 
-export default function PatientFlow({ token, form, needsConsent = false, hasContact = false, preview = false }: Props) {
+export default function PatientFlow({
+  token,
+  taskId,
+  form,
+  needsConsent = false,
+  studyConsent = null,
+  hasContact = false,
+  preview = false,
+}: Props) {
   const [step, setStep] = useState<Step>(needsConsent ? "consent" : "form");
   const [answers, setAnswers] = useState<Answers>({});
   const [errors, setErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [safetyMessages, setSafetyMessages] = useState<string[]>([]);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
 
   // Consentements
   const [ackNotice, setAckNotice] = useState(false);
@@ -28,6 +60,7 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
   const [consentResearch, setConsentResearch] = useState(false);
   const [consentContact, setConsentContact] = useState(false);
   const [contactEmail, setContactEmail] = useState("");
+  const [consentStudy, setConsentStudy] = useState(false);
 
   const visibleFields = form.fields.filter((f) => isFieldVisible(f, answers));
   const answeredCount = visibleFields.filter((f) => {
@@ -67,6 +100,7 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           token,
+          taskId,
           kind: form.kind,
           answers,
           consents: needsConsent
@@ -74,6 +108,7 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
                 outcomes: consentOutcomes,
                 research: consentResearch,
                 contact: consentContact,
+                study: studyConsent ? consentStudy : undefined,
                 contactEmail: consentContact ? contactEmail : undefined,
               }
             : undefined,
@@ -85,6 +120,7 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
         return;
       }
       setSafetyMessages(data.safetyMessages ?? []);
+      setHasMore(data.hasMore === true);
       setStep("done");
       window.scrollTo({ top: 0 });
     } catch {
@@ -102,7 +138,9 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
         <div className="card">
           <h2>Information</h2>
           <p>
-            Vous êtes invité(e) à répondre à un court questionnaire après votre séance ROP.
+            {studyConsent
+              ? "Vous êtes invité(e) à répondre à de courts questionnaires tout au long de votre suivi en réflexothérapie ROP."
+              : "Vous êtes invité(e) à répondre à un court questionnaire après votre séance ROP."}{" "}
             L&apos;objectif est de suivre votre évolution ressentie, d&apos;identifier toute
             réaction inhabituelle et de contribuer à améliorer la qualité de la pratique ROP.
           </p>
@@ -120,6 +158,21 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
             inhabituels ou inquiétants, contactez un médecin ou le 15 (SAMU) / 112.
           </p>
         </div>
+
+        {studyConsent && (
+          <div className="card">
+            <h2>{studyConsent.title}</h2>
+            {studyConsent.draftNotice && (
+              <p className="notice notice-info">{studyConsent.draftNotice}</p>
+            )}
+            {studyConsent.paragraphs.map((paragraph, i) => (
+              <p key={i}>{paragraph}</p>
+            ))}
+            <p className="muted" style={{ marginBottom: 0 }}>
+              Version du texte : {studyConsent.version}
+            </p>
+          </div>
+        )}
 
         <div className="card">
           <h2>Consentement</h2>
@@ -159,9 +212,21 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
               />
               <span>
                 <strong>Optionnel</strong> — j&apos;accepte de recevoir des rappels par e-mail
-                pour les questionnaires de suivi (à 48 h et 3 semaines).
+                {studyConsent
+                  ? " quand un questionnaire ou un carnet de l’étude est à remplir."
+                  : " pour les questionnaires de suivi (à 48 h et 3 semaines)."}
               </span>
             </label>
+            {studyConsent && (
+              <label className="choice-item">
+                <input
+                  type="checkbox"
+                  checked={consentStudy}
+                  onChange={(e) => setConsentStudy(e.target.checked)}
+                />
+                <span>{studyConsent.checkbox}</span>
+              </label>
+            )}
           </div>
           {consentContact && !hasContact && (
             <div className="field" style={{ marginTop: 14 }}>
@@ -183,7 +248,12 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
 
         <button
           className="btn btn-block"
-          disabled={!ackNotice || !consentOutcomes || (consentContact && !hasContact && !contactEmail.includes("@"))}
+          disabled={
+            !ackNotice ||
+            !consentOutcomes ||
+            (studyConsent !== null && !consentStudy) ||
+            (consentContact && !hasContact && !contactEmail.includes("@"))
+          }
           onClick={() => {
             setStep("form");
             window.scrollTo({ top: 0 });
@@ -209,10 +279,19 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
               les autres questionnaires avec les liens ci-dessus. Pour votre suivi
               personnel, utilisez le lien ou le QR code remis par votre praticien.
             </p>
-          ) : <p>
-            Votre praticien pourra les consulter pour préparer votre suivi. Vous pourrez
-            répondre au questionnaire suivant via le même lien lorsque ce sera le moment.
-          </p>}
+          ) : hasMore ? (
+            <p>Un autre questionnaire est à remplir dès maintenant.</p>
+          ) : (
+            <p>
+              Votre praticien pourra les consulter pour préparer votre suivi. Vous pourrez
+              répondre au questionnaire suivant via le même lien lorsque ce sera le moment.
+            </p>
+          )}
+          {hasMore && !preview && (
+            <button className="btn" onClick={() => window.location.reload()}>
+              Questionnaire suivant
+            </button>
+          )}
         </div>
         {safetyMessages.map((msg, i) => (
           <div key={i} className="notice notice-danger" role="alert">
@@ -233,6 +312,7 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
       <p className="lbl g">Suivi patient R.O.P.</p>
       <h1>{form.title}</h1>
       <p className="muted">{form.intro}</p>
+      {form.draftNotice && <p className="notice notice-info">{form.draftNotice}</p>}
       <div
         className="progress-track"
         role="progressbar"
@@ -247,14 +327,21 @@ export default function PatientFlow({ token, form, needsConsent = false, hasCont
         />
       </div>
 
-      {visibleFields.map((field) => (
-        <FieldInput
-          key={field.id}
-          field={field}
-          value={answers[field.id]}
-          error={errors.includes(field.id)}
-          onChange={(v) => setAnswer(field.id, v)}
-        />
+      {visibleFields.map((field, i) => (
+        <div key={field.id}>
+          {field.section && field.section !== visibleFields[i - 1]?.section && (
+            <div style={{ marginTop: 24 }}>
+              <h2>{field.section}</h2>
+              {field.sectionIntro && <p className="muted">{field.sectionIntro}</p>}
+            </div>
+          )}
+          <FieldInput
+            field={field}
+            value={answers[field.id]}
+            error={errors.includes(field.id)}
+            onChange={(v) => setAnswer(field.id, v)}
+          />
+        </div>
       ))}
 
       {serverError && (
@@ -393,6 +480,57 @@ function FieldInput({
         </div>
         {errorMsg}
       </fieldset>
+    );
+  }
+
+  if (field.type === "numeric") {
+    return (
+      <div className="field card" id={`field-${field.id}`} style={{ border: error ? "1px solid var(--danger)" : undefined }}>
+        <label htmlFor={field.id} className="field-label">
+          {field.label}
+          {field.required ? "" : " (optionnel)"}
+        </label>
+        {field.help && <p className="field-help">{field.help}</p>}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            id={field.id}
+            type="number"
+            inputMode="numeric"
+            min={field.min ?? 0}
+            max={field.max ?? 1000}
+            step={1}
+            style={{ maxWidth: 140 }}
+            value={typeof value === "number" ? value : ""}
+            onChange={(e) => {
+              const raw = e.target.value;
+              onChange(raw === "" ? null : Number(raw));
+            }}
+          />
+          {field.unit && <span className="muted">{field.unit}</span>}
+        </div>
+        {errorMsg}
+      </div>
+    );
+  }
+
+  if (field.type === "date") {
+    return (
+      <div className="field card" id={`field-${field.id}`} style={{ border: error ? "1px solid var(--danger)" : undefined }}>
+        <label htmlFor={field.id} className="field-label">
+          {field.label}
+          {field.required ? "" : " (optionnel)"}
+        </label>
+        {field.help && <p className="field-help">{field.help}</p>}
+        <input
+          id={field.id}
+          type="date"
+          max={new Date().toISOString().slice(0, 10)}
+          style={{ maxWidth: 200 }}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value || null)}
+        />
+        {errorMsg}
+      </div>
     );
   }
 

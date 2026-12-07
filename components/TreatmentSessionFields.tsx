@@ -17,18 +17,29 @@ const newZone = (key: number) => ({
 });
 type ZoneDraft = ReturnType<typeof newZone>;
 
+export interface StudySessionContext {
+  subjectRef: string;
+  // Première séance de l'étude : contrôle du questionnaire initial.
+  firstSession: boolean;
+  baselineDone: boolean;
+}
+
 export default function TreatmentSessionFields({
   nextIndex = 1,
   today,
   protocolVersion = "protocole-v1.0",
+  study = null,
 }: {
   nextIndex?: number;
   today: string;
   protocolVersion?: string;
+  study?: StudySessionContext | null;
 }) {
   const [session, setSession] = useState({
     sessionIndex: nextIndex,
     performedAt: today,
+    startTime: "",
+    baselineMissingAck: false,
     protocolVersion,
     atlasVersion: "",
     durationMinutes: "",
@@ -94,6 +105,19 @@ export default function TreatmentSessionFields({
             }
           />
         </Field>
+        {study ? (
+          <Field id="startTime" label="Heure de début de la séance *">
+            <input
+              id="startTime"
+              type="time"
+              required
+              value={session.startTime}
+              onChange={(e) =>
+                setSession({ ...session, startTime: e.target.value })
+              }
+            />
+          </Field>
+        ) : null}
         <Field id="durationMinutes" label="Durée totale (minutes) *">
           <input
             id="durationMinutes"
@@ -119,6 +143,37 @@ export default function TreatmentSessionFields({
           />
         </Field>
       </div>
+      {study?.firstSession ? (
+        study.baselineDone ? (
+          <p className="notice notice-info">
+            Première séance de l’étude ({study.subjectRef}) : le questionnaire
+            initial a bien été rempli. L’heure de début permet de vérifier
+            qu’il précède la séance.
+          </p>
+        ) : (
+          <div className="notice notice-danger">
+            <p>
+              Le patient {study.subjectRef} n’a pas encore rempli le questionnaire
+              initial de l’étude. Il doit le faire avant la première séance.
+              Si la séance a déjà eu lieu, cochez la case ci-dessous : l’écart
+              au protocole sera consigné.
+            </p>
+            <label className="choice-item" style={{ marginBottom: 0 }}>
+              <input
+                type="checkbox"
+                checked={session.baselineMissingAck}
+                onChange={(e) =>
+                  setSession({ ...session, baselineMissingAck: e.target.checked })
+                }
+              />
+              <span>
+                La séance a eu lieu sans questionnaire initial : enregistrer l’écart
+                au protocole.
+              </span>
+            </label>
+          </div>
+        )
+      ) : null}
       <Field
         id="atlasVersion"
         label="Cartographie utilisée : ouvrage, édition ou version"
