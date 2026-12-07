@@ -122,3 +122,35 @@ export async function setInvestigatorActiveAction(
   });
   revalidatePath("/admin/etudes");
 }
+
+// Active une version du catalogue des territoires ; la version active
+// précédente est retirée (les séances déjà codées la conservent).
+export async function activateCatalogAction(catalogVersionId: string): Promise<void> {
+  const admin = await requireAdmin();
+  await prisma.$transaction(async (tx) => {
+    const catalog = await tx.territoryCatalogVersion.findUnique({
+      where: { id: catalogVersionId },
+      include: { _count: { select: { territories: true } } },
+    });
+    if (!catalog || catalog.status !== "DRAFT" || catalog._count.territories === 0)
+      throw new Error("CATALOG_NOT_ACTIVATABLE");
+    await tx.territoryCatalogVersion.updateMany({
+      where: { status: "ACTIVE" },
+      data: { status: "RETIRED" },
+    });
+    await tx.territoryCatalogVersion.update({
+      where: { id: catalog.id },
+      data: { status: "ACTIVE", activatedAt: new Date() },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: admin.id,
+        action: "ACTIVATE_TERRITORY_CATALOG",
+        objectType: "TerritoryCatalogVersion",
+        objectId: catalog.id,
+        detail: catalog.version,
+      },
+    });
+  });
+  revalidatePath("/admin/etudes/territoires");
+}

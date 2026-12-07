@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireAdminPage as requireAdmin } from "@/lib/admin-access";
 import { ensureStudy } from "@/lib/studies/records";
@@ -21,7 +22,8 @@ import {
 export default async function AdminStudiesPage() {
   await requireAdmin();
   const study = await ensureStudy();
-  const [investigators, practitioners, enrolmentCounts, screeningCounts] = await Promise.all([
+  const [investigators, practitioners, enrolmentCounts, screeningCounts, activeCatalog] =
+    await Promise.all([
     prisma.studyInvestigator.findMany({
       where: { studyId: study.id },
       include: { practitioner: { select: { fullName: true, email: true, certificationStatus: true } } },
@@ -46,6 +48,7 @@ export default async function AdminStudiesPage() {
       where: { studyId: study.id },
       _count: { _all: true },
     }),
+    prisma.territoryCatalogVersion.findFirst({ where: { status: "ACTIVE" } }),
   ]);
   const enrolled = (indication: string, status: string) =>
     enrolmentCounts.find((r) => r.studyIndication === indication && r.status === status)?._count
@@ -174,6 +177,16 @@ export default async function AdminStudiesPage() {
         )}
         <h3>Ajouter un investigateur</h3>
         <AddInvestigatorForm practitioners={practitioners} today={today} />
+      </div>
+
+      <div className="card">
+        <h2>Catalogue des territoires</h2>
+        <p>
+          {activeCatalog
+            ? `Version active : ${activeCatalog.version}.`
+            : "Aucun catalogue actif : les séances d’étude ne peuvent pas encore être enregistrées."}{" "}
+          <Link href="/admin/etudes/territoires">Voir et gérer les versions</Link>
+        </p>
       </div>
 
       <div className="card">

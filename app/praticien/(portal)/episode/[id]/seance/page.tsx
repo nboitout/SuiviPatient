@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requirePractitioner } from "@/lib/auth";
 import AddTreatmentSessionForm from "@/components/AddTreatmentSessionForm";
+import { GATEWAYS, type Gateway } from "@/lib/studies/catalogue";
 
 export default async function NewSessionPage({
   params,
@@ -26,6 +27,12 @@ export default async function NewSessionPage({
   });
   if (!episode || episode.status === "REVOKED") notFound();
   const enrolment = episode.enrolment;
+  const catalog = enrolment
+    ? await prisma.territoryCatalogVersion.findFirst({
+        where: { status: "ACTIVE" },
+        include: { territories: { orderBy: { code: "asc" } } },
+      })
+    : null;
   if (enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"))
     return (
       <>
@@ -66,6 +73,16 @@ export default async function NewSessionPage({
                 subjectRef: enrolment.subjectRef,
                 firstSession: !enrolment.firstSessionOn,
                 baselineDone: episode.responses.length > 0,
+                catalogVersion: catalog?.version ?? null,
+                territories:
+                  catalog?.territories.map((t) => ({
+                    code: t.code,
+                    site: t.site,
+                    label: t.label,
+                    gateway: t.gateway,
+                    gatewayLabel: GATEWAYS[t.gateway as Gateway]?.label ?? t.gateway,
+                    landmarks: t.landmarks,
+                  })) ?? [],
               }
             : null
         }

@@ -2,6 +2,12 @@
 // These labels describe observations, not validated anatomical correspondences.
 import { AGE_BANDS, INDICATIONS } from "./questionnaires";
 import { isTime } from "./studies/time";
+import {
+  FIDELITY_CHECKLIST,
+  FORCE_BANDS,
+  PROTOCOL_LEVELS,
+  ZONE_ROLES,
+} from "./studies/pelvis-rop";
 
 export const PRACTICE_SETTINGS = {
   cabinet: "Cabinet individuel",
@@ -76,6 +82,12 @@ export interface ZoneInput {
   durationSeconds: number | null;
   findingsBefore: string | null;
   findingsAfter: string | null;
+  // Séances d'étude uniquement (null sinon).
+  territoryCode: string | null;
+  protocolLevel: string | null;
+  zoneRole: string | null;
+  forceBand: string | null;
+  forceNewtons: number | null;
 }
 export interface SessionInput {
   sessionIndex: number;
@@ -91,6 +103,8 @@ export interface SessionInput {
   deviations: string | null;
   immediateResponse: string | null;
   concurrentCareChanges: string | null;
+  // Séances d'étude : réponses à la check-list de fidélité.
+  fidelity: Record<string, "oui" | "non"> | null;
   zones: ZoneInput[];
 }
 
@@ -214,6 +228,44 @@ export function parseProfile(form: FormData): ProfileInput {
     trainings,
   };
 }
+function parseFidelity(value: unknown): Record<string, "oui" | "non"> {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const answers: Record<string, "oui" | "non"> = {};
+  for (const item of FIDELITY_CHECKLIST) {
+    const answer = (raw as Record<string, unknown>)[item.id];
+    if (answer !== "oui" && answer !== "non")
+      throw new RegistryValidationError(
+        `Check-list de fidélité : répondez à « ${item.label} ».`,
+      );
+    answers[item.id] = answer;
+  }
+  return answers;
+}
+
+// Codage d'étude d'une zone : territoire du catalogue, niveau, rôle, force.
+// Le territoire est vérifié contre le catalogue actif lors de l'écriture.
+function studyZone(z: Record<string, unknown>, label: string, study: boolean) {
+  if (!study)
+    return {
+      territoryCode: null,
+      protocolLevel: null,
+      zoneRole: null,
+      forceBand: null,
+      forceNewtons: null,
+    };
+  const territoryCode = text(z.territoryCode, `${label} : territoire`, 40, true)!;
+  const newtons = z.forceNewtons == null || z.forceNewtons === "" ? null : Number(z.forceNewtons);
+  if (newtons !== null && (!Number.isFinite(newtons) || newtons <= 0 || newtons > 200))
+    fail(`${label} : force mesurée (N)`);
+  return {
+    territoryCode,
+    protocolLevel: choice(z.protocolLevel, PROTOCOL_LEVELS, `${label} : niveau du protocole`)!,
+    zoneRole: choice(z.zoneRole, ZONE_ROLES, `${label} : rôle de la zone`)!,
+    forceBand: choice(z.forceBand, FORCE_BANDS, `${label} : force appliquée`)!,
+    forceNewtons: newtons,
+  };
+}
+
 export function parseSession(
   value: unknown,
   options: { study?: boolean } = {},
@@ -249,9 +301,12 @@ export function parseSession(
       "Évolution des autres traitements",
       1000,
     ),
-    zones: s.zones.map((entry) => {
+    fidelity: options.study ? parseFidelity(s.fidelity) : null,
+    zones: s.zones.map((entry, index) => {
       const z = object(entry);
+      const label = `Zone ${index + 1}`;
       return {
+        ...studyZone(z, label, options.study === true),
         site: choice(z.site, SITES, "Site")!,
         zoneLabel: text(z.zoneLabel, "Zone / repère", 160, true)!,
         side: choice(z.side, SIDES, "Côté")!,
@@ -259,10 +314,10 @@ export function parseSession(
         intensity: choice(z.intensity, INTENSITIES, "Intensité")!,
         durationSeconds: integer(
           z.durationSeconds,
-          "Durée de stimulation en secondes",
+          `${label} : durée de stimulation en secondes`,
           1,
           14400,
-          false,
+          options.study === true,
         ),
         findingsBefore: text(z.findingsBefore, "Observation avant", 500),
         findingsAfter: text(z.findingsAfter, "Observation après", 500),

@@ -204,6 +204,13 @@ model TreatmentSession {
   certificationEvent           CertificationEvent?         @relation(fields: [certificationEventId, practitionerId], references: [id, practitionerId])
   // Snapshot as known when recorded, including only training completed by this date.
   practitionerSnapshot         Json?
+  // Séances d'étude : catalogue des territoires et check-list de fidélité.
+  catalogVersionId             String?
+  catalogVersion               TerritoryCatalogVersion?    @relation(fields: [catalogVersionId], references: [id])
+  fidelityVersion              String?
+  fidelity                     Json?
+  // Part des éléments essentiels réalisés (0 à 1).
+  coreAdherence                Float?
   zones                        SessionZoneTreatment[]
 
   @@unique([episodeId, sessionIndex])
@@ -223,8 +230,64 @@ model SessionZoneTreatment {
   durationSeconds Int?
   findingsBefore  String?
   findingsAfter   String?
+  // Séances d'étude : territoire codé, niveau du protocole (L1–L4), rôle de
+  // la zone et force appliquée. Le degré du gradient n'est jamais saisi : il
+  // est dérivé du catalogue à l'export.
+  territoryId     String?
+  territory       Territory?       @relation(fields: [territoryId], references: [id])
+  protocolLevel   String?
+  zoneRole        String?
+  forceBand       String?
+  forceNewtons    Float?
 
   @@unique([sessionId, sequence])
+}
+
+// ---------- Catalogue des territoires (versionné) ----------
+
+enum CatalogStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
+model TerritoryCatalogVersion {
+  id          String             @id @default(cuid())
+  version     String             @unique
+  status      CatalogStatus      @default(DRAFT)
+  sourceNote  String?
+  activatedAt DateTime?
+  createdAt   DateTime           @default(now())
+  territories Territory[]
+  sessions    TreatmentSession[]
+}
+
+model Territory {
+  id               String                  @id @default(cuid())
+  catalogVersionId String
+  catalogVersion   TerritoryCatalogVersion @relation(fields: [catalogVersionId], references: [id])
+  code             String
+  site             String // podal | occipital
+  label            String
+  // Porte d'entrée nerveuse : TIBIAL_PLANTAR, SURAL, FIBULAR, SAPHENOUS, OCCIPITAL
+  gateway          String
+  segments         String
+  landmarks        String
+  targets          TerritoryTarget[]
+  zones            SessionZoneTreatment[]
+
+  @@unique([catalogVersionId, code])
+}
+
+model TerritoryTarget {
+  id             String    @id @default(cuid())
+  territoryId    String
+  territory      Territory @relation(fields: [territoryId], references: [id], onDelete: Cascade)
+  targetRegion   String
+  // 0 à 3 : force attendue du gradient pour cette région cible.
+  gradientDegree Int
+
+  @@unique([territoryId, targetRegion])
 }
 
 // ---------- Consentement ----------

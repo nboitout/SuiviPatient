@@ -2,6 +2,13 @@
 
 import { useState } from "react";
 import { INTENSITIES, SIDES, SITES } from "@/lib/registry";
+import {
+  coreAdherence,
+  FIDELITY_CHECKLIST,
+  FORCE_BANDS,
+  PROTOCOL_LEVELS,
+  ZONE_ROLES,
+} from "@/lib/studies/pelvis-rop";
 import { Field, SelectOptions } from "./RegistryFields";
 
 const newZone = (key: number) => ({
@@ -14,14 +21,31 @@ const newZone = (key: number) => ({
   durationSeconds: "",
   findingsBefore: "",
   findingsAfter: "",
+  territoryCode: "",
+  protocolLevel: "",
+  zoneRole: "",
+  forceBand: "",
+  forceNewtons: "",
 });
 type ZoneDraft = ReturnType<typeof newZone>;
+
+export interface CatalogueTerritory {
+  code: string;
+  site: string;
+  label: string;
+  gateway: string;
+  gatewayLabel: string;
+  landmarks: string;
+}
 
 export interface StudySessionContext {
   subjectRef: string;
   // Première séance de l'étude : contrôle du questionnaire initial.
   firstSession: boolean;
   baselineDone: boolean;
+  // Catalogue des territoires actif (null si aucun n'est activé).
+  catalogVersion: string | null;
+  territories: CatalogueTerritory[];
 }
 
 export default function TreatmentSessionFields({
@@ -40,6 +64,7 @@ export default function TreatmentSessionFields({
     performedAt: today,
     startTime: "",
     baselineMissingAck: false,
+    fidelity: {} as Record<string, "oui" | "non">,
     protocolVersion,
     atlasVersion: "",
     durationMinutes: "",
@@ -48,6 +73,25 @@ export default function TreatmentSessionFields({
     concurrentCareChanges: "",
   });
   const [zones, setZones] = useState<ZoneDraft[]>([newZone(0)]);
+  const gateways = study
+    ? [...new Map(study.territories.map((t) => [t.gateway, t.gatewayLabel])).entries()]
+    : [];
+  const territoryByCode = new Map(study?.territories.map((t) => [t.code, t]) ?? []);
+  function chooseTerritory(key: number, code: string) {
+    const territory = territoryByCode.get(code);
+    setZones((current) =>
+      current.map((zone) =>
+        zone.key === key
+          ? {
+              ...zone,
+              territoryCode: code,
+              site: territory?.site ?? zone.site,
+              zoneLabel: territory?.label ?? zone.zoneLabel,
+            }
+          : zone,
+      ),
+    );
+  }
   const [nextKey, setNextKey] = useState(1);
   function updateZone(
     key: number,
@@ -191,16 +235,106 @@ export default function TreatmentSessionFields({
       {zones.map((zone, index) => (
         <fieldset className="zone-card" key={zone.key}>
           <legend>Zone {index + 1}</legend>
+          {study ? (
+            <>
+              <Field id={`territory-${zone.key}`} label="Territoire du catalogue *">
+                <select
+                  id={`territory-${zone.key}`}
+                  required
+                  value={zone.territoryCode}
+                  onChange={(e) => chooseTerritory(zone.key, e.target.value)}
+                >
+                  <option value="" disabled>
+                    Choisir…
+                  </option>
+                  {gateways.map(([gateway, gatewayLabel]) => (
+                    <optgroup key={gateway} label={gatewayLabel}>
+                      {study.territories
+                        .filter((t) => t.gateway === gateway)
+                        .map((t) => (
+                          <option key={t.code} value={t.code}>
+                            {t.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </Field>
+              {territoryByCode.get(zone.territoryCode) ? (
+                <p className="field-help">
+                  {territoryByCode.get(zone.territoryCode)!.landmarks}
+                </p>
+              ) : null}
+            </>
+          ) : null}
           <div className="form-grid">
-            <Field id={`site-${zone.key}`} label="Site *">
-              <select
-                id={`site-${zone.key}`}
-                value={zone.site}
-                onChange={(e) => updateZone(zone.key, "site", e.target.value)}
-              >
-                <SelectOptions options={SITES} />
-              </select>
-            </Field>
+            {study ? (
+              <>
+                <Field id={`level-${zone.key}`} label="Niveau du protocole *">
+                  <select
+                    id={`level-${zone.key}`}
+                    required
+                    value={zone.protocolLevel}
+                    onChange={(e) => updateZone(zone.key, "protocolLevel", e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choisir…
+                    </option>
+                    <SelectOptions options={PROTOCOL_LEVELS} />
+                  </select>
+                </Field>
+                <Field id={`role-${zone.key}`} label="Rôle de la zone *">
+                  <select
+                    id={`role-${zone.key}`}
+                    required
+                    value={zone.zoneRole}
+                    onChange={(e) => updateZone(zone.key, "zoneRole", e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choisir…
+                    </option>
+                    <SelectOptions options={ZONE_ROLES} />
+                  </select>
+                </Field>
+                <Field id={`force-${zone.key}`} label="Force appliquée *">
+                  <select
+                    id={`force-${zone.key}`}
+                    required
+                    value={zone.forceBand}
+                    onChange={(e) => updateZone(zone.key, "forceBand", e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choisir…
+                    </option>
+                    <SelectOptions options={FORCE_BANDS} />
+                  </select>
+                </Field>
+                <Field
+                  id={`newtons-${zone.key}`}
+                  label="Force mesurée (N), si mesurée"
+                >
+                  <input
+                    id={`newtons-${zone.key}`}
+                    type="number"
+                    min={0.1}
+                    max={200}
+                    step={0.1}
+                    value={zone.forceNewtons}
+                    onChange={(e) => updateZone(zone.key, "forceNewtons", e.target.value)}
+                  />
+                </Field>
+              </>
+            ) : (
+              <Field id={`site-${zone.key}`} label="Site *">
+                <select
+                  id={`site-${zone.key}`}
+                  value={zone.site}
+                  onChange={(e) => updateZone(zone.key, "site", e.target.value)}
+                >
+                  <SelectOptions options={SITES} />
+                </select>
+              </Field>
+            )}
             <Field id={`side-${zone.key}`} label="Côté *">
               <select
                 id={`side-${zone.key}`}
@@ -210,20 +344,22 @@ export default function TreatmentSessionFields({
                 <SelectOptions options={SIDES} />
               </select>
             </Field>
-            <Field
-              id={`zone-${zone.key}`}
-              label="Zone ROP / repère anatomique *"
-            >
-              <input
+            {study ? null : (
+              <Field
                 id={`zone-${zone.key}`}
-                required
-                maxLength={160}
-                value={zone.zoneLabel}
-                onChange={(e) =>
-                  updateZone(zone.key, "zoneLabel", e.target.value)
-                }
-              />
-            </Field>
+                label="Zone ROP / repère anatomique *"
+              >
+                <input
+                  id={`zone-${zone.key}`}
+                  required
+                  maxLength={160}
+                  value={zone.zoneLabel}
+                  onChange={(e) =>
+                    updateZone(zone.key, "zoneLabel", e.target.value)
+                  }
+                />
+              </Field>
+            )}
             <Field
               id={`technique-${zone.key}`}
               label="Geste / technique utilisée *"
@@ -251,10 +387,11 @@ export default function TreatmentSessionFields({
             </Field>
             <Field
               id={`duration-${zone.key}`}
-              label="Durée sur cette zone (secondes)"
+              label={study ? "Durée sur cette zone (secondes) *" : "Durée sur cette zone (secondes)"}
             >
               <input
                 id={`duration-${zone.key}`}
+                required={Boolean(study)}
                 type="number"
                 min={1}
                 max={14400}
@@ -333,6 +470,46 @@ export default function TreatmentSessionFields({
       >
         Ajouter une zone
       </button>
+      {study ? (
+        <fieldset className="zone-card">
+          <legend>Check-list de fidélité au protocole</legend>
+          {study.catalogVersion ? null : (
+            <p className="notice notice-danger">
+              Aucun catalogue des territoires n’est actif : la séance ne pourra pas être
+              enregistrée tant que l’équipe de recherche n’en a pas activé un.
+            </p>
+          )}
+          {FIDELITY_CHECKLIST.map((item) => (
+            <fieldset key={item.id} className="choice-row">
+              <legend>
+                {item.label}
+                {item.core ? " (essentiel)" : ""}
+              </legend>
+              {(["oui", "non"] as const).map((v) => (
+                <label key={v} className="choice-inline">
+                  <input
+                    type="radio"
+                    name={`fidelity-${item.id}`}
+                    checked={session.fidelity[item.id] === v}
+                    onChange={() =>
+                      setSession({
+                        ...session,
+                        fidelity: { ...session.fidelity, [item.id]: v },
+                      })
+                    }
+                  />{" "}
+                  {v === "oui" ? "Oui" : "Non"}
+                </label>
+              ))}
+            </fieldset>
+          ))}
+          <p className="field-help" role="status">
+            Éléments essentiels réalisés :{" "}
+            {Math.round(coreAdherence(session.fidelity) * 100)} %
+            {study.catalogVersion ? ` · Catalogue ${study.catalogVersion}` : ""}
+          </p>
+        </fieldset>
+      ) : null}
       <div className="form-grid registry-following">
         <Field id="deviations" label="Adaptations du protocole et raisons">
           <textarea

@@ -10,7 +10,7 @@ import {
   type parseEpisode,
 } from "./registry";
 import type { EnrolmentInput } from "./studies/enrolment";
-import { PELVIS_ROP } from "./studies/pelvis-rop";
+import { coreAdherence, PELVIS_ROP } from "./studies/pelvis-rop";
 import {
   createEnrolment,
   requireInvestigator,
@@ -66,10 +66,41 @@ async function requireWriter(
   }
 }
 
+// Codage d'étude résolu contre le catalogue des territoires actif.
+interface StudyCoding {
+  catalogVersionId: string;
+  territories: Map<string, { id: string; site: string; label: string }>;
+}
+
+async function studyCoding(
+  tx: Prisma.TransactionClient,
+  input: SessionInput,
+): Promise<StudyCoding> {
+  const catalog = await tx.territoryCatalogVersion.findFirst({
+    where: { status: "ACTIVE" },
+    include: { territories: true },
+  });
+  if (!catalog)
+    throw new RegistryValidationError(
+      "Aucun catalogue des territoires n’est actif : l’équipe de recherche doit en activer un avant les séances d’étude.",
+    );
+  const territories = new Map(catalog.territories.map((t) => [t.code, t]));
+  input.zones.forEach((zone, i) => {
+    if (!zone.territoryCode || !territories.has(zone.territoryCode))
+      throw new RegistryValidationError(
+        `Zone ${i + 1} : territoire absent du catalogue ${catalog.version}.`,
+      );
+  });
+  if (!input.fidelity)
+    throw new RegistryValidationError("Check-list de fidélité : réponses manquantes.");
+  return { catalogVersionId: catalog.id, territories };
+}
+
 async function sessionData(
   tx: Prisma.TransactionClient,
   practitionerId: string,
   input: SessionInput,
+  coding: StudyCoding | null = null,
 ) {
   const [profile, certification] = await Promise.all([
     tx.practitionerProfileVersion.findFirst({
@@ -93,7 +124,7 @@ async function sessionData(
     throw new RegistryValidationError(
       "Complétez d’abord votre profil professionnel avec une date d’effet au plus tard à la date de cette séance (Mon compte).",
     );
-  const { zones, baselineMissingAck: _ack, ...fields } = input;
+  const { zones, baselineMissingAck: _ack, fidelity, ...fields } = input;
   void _ack;
   if (
     zones.reduce((sum, zone) => sum + (zone.durationSeconds ?? 0), 0) >
@@ -120,11 +151,31 @@ async function sessionData(
   };
   return {
     ...fields,
+    ...(coding && fidelity
+      ? {
+          catalogVersionId: coding.catalogVersionId,
+          fidelityVersion: PELVIS_ROP.fidelityVersion,
+          fidelity,
+          coreAdherence: coreAdherence(fidelity),
+        }
+      : {}),
     practitionerId,
     practitionerProfileVersionId: profile.id,
     certificationEventId: certification?.id ?? null,
     practitionerSnapshot,
-    zones: { create: zones.map((zone, i) => ({ ...zone, sequence: i + 1 })) },
+    zones: {
+      create: zones.map(({ territoryCode, ...zone }, i) => {
+        // Le site et le libellé d'une zone codée suivent le catalogue.
+        const territory = territoryCode ? coding?.territories.get(territoryCode) : undefined;
+        return {
+          ...zone,
+          ...(territory
+            ? { territoryId: territory.id, site: territory.site, zoneLabel: territory.label }
+            : {}),
+          sequence: i + 1,
+        };
+      }),
+    },
   };
 }
 
@@ -258,10 +309,20 @@ export async function recordTreatmentSession(
       throw new RegistryValidationError(
         "Heure de début de séance : valeur manquante ou invalide.",
       );
+    const coding = enrolment ? await studyCoding(tx, input) : null;
     // A supplied index with a database unique constraint prevents duplicate submissions.
     const session = await tx.treatmentSession.create({
-      data: { ...(await sessionData(tx, practitionerId, input)), episodeId },
+      data: { ...(await sessionData(tx, practitionerId, input, coding)), episodeId },
     });
+    if (enrolment && session.coreAdherence !== null && session.coreAdherence < 1)
+      await tx.protocolDeviation.create({
+        data: {
+          enrolmentId: enrolment.id,
+          code: "FIDELITY_CORE_INCOMPLETE",
+          sessionId: session.id,
+          detail: `séance ${session.sessionIndex}`,
+        },
+      });
     if (enrolment && !enrolment.firstSessionOn) {
       const day = input.performedAt.toISOString().slice(0, 10);
       await startStudyTreatment(tx, {

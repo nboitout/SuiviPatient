@@ -270,6 +270,76 @@ export const STUDY_INDICATION_LABELS: Record<string, string> = Object.fromEntrie
   Object.entries(STUDY_INDICATIONS).map(([k, v]) => [k, v.label]),
 );
 
+// ---------- Codage des séances d'étude ----------
+
+// Niveaux du protocole (séquence de la séance). Distincts des degrés du
+// gradient, qui ne sont jamais saisis.
+export const PROTOCOL_LEVELS = {
+  L1: "L1 · centres supérieurs",
+  L2: "L2 · régulation autonome",
+  L3: "L3 · viscéral loco-régional",
+  L4: "L4 · viscéro-somatique et émotionnel",
+};
+
+export const ZONE_ROLES = {
+  CORE: "Zone essentielle du protocole",
+  FLEXIBLE: "Zone d’adaptation au patient",
+  CONTROL: "Zone hors cible pelvienne",
+};
+
+// Bandes de force : seuils à confirmer avec les formateurs (PENDING_DECISIONS).
+export const FORCE_BANDS = {
+  LIGHT: "Légère (effleurement, pression superficielle)",
+  MODERATE: "Modérée (pression ferme et tolérée)",
+  FIRM: "Appuyée (pression profonde)",
+};
+
+export interface FidelityItem {
+  id: string;
+  label: string;
+  // Élément essentiel : entre dans le calcul de l'adhérence.
+  core: boolean;
+}
+
+// Check-list de fidélité, version PELVIS_ROP.fidelityVersion (provisoire).
+export const FIDELITY_CHECKLIST: FidelityItem[] = [
+  {
+    id: "safety_check",
+    label: "Signes d’alerte et changements de traitement vérifiés avant la séance",
+    core: true,
+  },
+  {
+    id: "level_sequence",
+    label: "Séquence des niveaux du protocole respectée",
+    core: true,
+  },
+  {
+    id: "core_zones",
+    label: "Toutes les zones essentielles prévues pour l’indication traitées",
+    core: true,
+  },
+  {
+    id: "no_cointervention",
+    label: "Aucune autre technique associée pendant la séance",
+    core: true,
+  },
+  {
+    id: "duration_range",
+    label: "Durée de séance dans la plage prévue par le protocole",
+    core: false,
+  },
+  {
+    id: "patient_feedback",
+    label: "Ressenti du patient recueilli en fin de séance",
+    core: false,
+  },
+];
+
+export function coreAdherence(answers: Record<string, "oui" | "non">): number {
+  const core = FIDELITY_CHECKLIST.filter((i) => i.core);
+  return core.filter((i) => answers[i.id] === "oui").length / core.length;
+}
+
 export const STUDY_STATUS_LABELS: Record<string, string> = {
   DRAFT: "En préparation",
   RECRUITING: "Inclusions ouvertes",
@@ -358,14 +428,19 @@ export const PENDING_DECISIONS: { key: string; label: string; current: string }[
     current: PELVIS_ROP.fidelityVersion,
   },
   {
-    key: "consent",
-    label: "Texte d’information et de consentement approuvé par le CPP",
-    current: PELVIS_ROP.consentVersion,
+    key: "forceBands",
+    label: "Bandes de force et éventuelle mesure en newtons",
+    current: "3 bandes qualitatives, sans seuil chiffré",
   },
   {
     key: "catalogue",
-    label: "Référentiel des territoires (issu du consensus Delphi, étude 0)",
-    current: "v0.1 provisoire",
+    label: "Catalogue des territoires et degrés du gradient (après le consensus Delphi)",
+    current: "catalogue-0.1-brouillon",
+  },
+  {
+    key: "consent",
+    label: "Texte d’information et de consentement approuvé par le CPP",
+    current: PELVIS_ROP.consentVersion,
   },
 ];
 
