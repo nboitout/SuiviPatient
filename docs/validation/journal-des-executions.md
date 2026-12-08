@@ -25,7 +25,7 @@ décision prise.
 
 ### 2026-12-07 : branche `feature/pelvis-rop-registry` (phases 0 à 7)
 
-- Exécutant : Claude (assistant de développement), pour Nicolas Boitout
+- Exécutant : Claude (assistant de développement), pour le porteur du projet
 - Environnement : Windows 11, Node.js, PostgreSQL local PGlite (`npm run db:local`),
   schémas jetables ; base de démonstration `rop_ui_walkthrough` (données fictives du seed)
 - `npm test` : 50 réussis / 50
