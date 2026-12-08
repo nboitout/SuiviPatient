@@ -1,9 +1,12 @@
 // Envoi des notifications (rappels patients, vigilance).
 //
-// Transports : "console" (développement : journal serveur, adresse masquée)
-// et "brevo" (API HTTP, prestataire établi dans l'UE ; contrat de
-// sous-traitance RGPD à signer avant usage réel). Aucune dépendance
-// supplémentaire : l'API est appelée avec fetch.
+// Transports :
+// - "console" : développement uniquement (journal serveur, adresse masquée) ;
+// - "brevo" : API HTTP, prestataire établi dans l'UE ;
+// - "resend" : API HTTP, prestataire établi aux États-Unis (transfert hors UE).
+// Avant tout envoi à de vrais patients : contrat de sous-traitance RGPD signé
+// et choix du prestataire validé avec le DPO. Aucune dépendance
+// supplémentaire : les API sont appelées avec fetch.
 //
 // Les messages ne contiennent jamais d'information de santé : ni indication,
 // ni nom de questionnaire. Seulement un lien sécurisé.
@@ -50,6 +53,23 @@ export async function sendEmail(message: OutgoingEmail): Promise<void> {
         to: [{ email: message.to }],
         subject: message.subject,
         textContent: message.text,
+      }),
+    });
+    if (!response.ok) throw new NotifyError(`Envoi refusé (HTTP ${response.status}).`);
+    return;
+  }
+  if (transport === "resend") {
+    const key = process.env.RESEND_API_KEY;
+    if (!key) throw new NotifyError("RESEND_API_KEY manquante.");
+    const from = sender();
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        from: `${from.name} <${from.email}>`,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
       }),
     });
     if (!response.ok) throw new NotifyError(`Envoi refusé (HTTP ${response.status}).`);

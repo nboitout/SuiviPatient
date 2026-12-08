@@ -138,9 +138,9 @@ prototype : aucune donnée de santé réelle tant que l'hébergement n'est pas c
 
 ## Reste à faire avant le pilote (hors périmètre de ce dépôt)
 
-- Envoi réel des rappels : transport Brevo prêt (`NOTIFY_TRANSPORT=brevo`) et
-  planification quotidienne en place ; signer le contrat de sous-traitance avant tout
-  envoi à de vrais patients. SMS non pris en charge.
+- Envoi réel des rappels : transports Resend et Brevo prêts (`NOTIFY_TRANSPORT`) et
+  planification quotidienne en place ; faire valider le prestataire et signer le contrat
+  de sous-traitance avant tout envoi à de vrais patients. SMS non pris en charge.
 - Validation juridique : mentions, texte de consentement, DPIA, contrat de sous-traitance,
   politique de rétention.
 - MFA admin, politique de mot de passe renforcée, rate limiting.

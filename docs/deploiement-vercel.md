@@ -48,15 +48,20 @@ un déploiement (**Redeploy**) après chaque changement.
 | `CRON_SECRET` | 16 caractères aléatoires au moins | envoyé par la planification `jobs-tick` |
 | `JOBS_SECRET` | facultatif, même règle | pour un appel manuel ou un autre planificateur |
 | `VIGILANCE_EMAIL` | adresse de l'équipe | reçoit les événements indésirables graves |
-| `NOTIFY_TRANSPORT` | `brevo` | voir ci-dessous |
-| `BREVO_API_KEY` | clé API Brevo | |
-| `NOTIFY_FROM` | `Suivi ROP <adresse@domaine-validé>` | domaine expéditeur validé dans Brevo |
+| `NOTIFY_TRANSPORT` | `resend` (ou `brevo`) | voir ci-dessous |
+| `RESEND_API_KEY` | clé API Resend propre à cette application | droit d'envoi seulement ; `BREVO_API_KEY` avec Brevo |
+| `NOTIFY_FROM` | `Suivi ROP <suivi@domaine-vérifié>` | domaine expéditeur vérifié chez le prestataire |
 
 Pour générer un secret : `openssl rand -hex 32`, ou un gestionnaire de mots de passe.
 
-Sans `NOTIFY_TRANSPORT=brevo`, l'application fonctionne mais aucun e-mail ne part :
-le transport « console » est refusé en production, les rappels passent au statut
-`FAILED` et les alertes de vigilance restent visibles dans l'administration.
+Sans `NOTIFY_TRANSPORT` (`resend` ou `brevo`), l'application fonctionne mais aucun
+e-mail ne part : le transport « console » est refusé en production, les rappels
+passent au statut `FAILED` et les alertes de vigilance restent visibles dans
+l'administration.
+
+Resend est établi aux États-Unis, Brevo dans l'UE. Avec des patients fictifs, l'un
+ou l'autre convient ; avant le premier patient réel, faire valider le prestataire
+et son contrat de sous-traitance RGPD par le DPO.
 
 À ne pas définir en production : `JOBS_NOW` et `STUDY_ALLOW_PENDING_TEXT` (ignorées
 en production de toute façon), `STUDY_EXPORT_CALENDAR_DATES` (dates calendaires dans
@@ -124,7 +129,7 @@ appliquer `npm run db:migrate` à la main.
 | Construction en échec, P3009 | une migration a échoué auparavant : corriger, puis `npx prisma migrate resolve --rolled-back <nom>` et relancer |
 | `jobs-tick` répond 404 | `CRON_SECRET` absent ou trop court, ou déploiement antérieur à la variable |
 | `jobs-tick` répond 401 | secret différent de celui de la variable |
-| Rappels au statut `FAILED` | `NOTIFY_TRANSPORT`, `BREVO_API_KEY` ou `NOTIFY_FROM` à revoir |
+| Rappels au statut `FAILED` | `NOTIFY_TRANSPORT`, clé API ou `NOTIFY_FROM` à revoir (domaine expéditeur non vérifié chez le prestataire, clé révoquée) |
 
 ## Plus tard : hébergement certifié HDS
 
