@@ -106,6 +106,7 @@ Notation des tests : `fichier › nom du test`.
 | ETU-50 | Un praticien ne voit et ne modifie que ses propres épisodes, inclusions et déclarations. | H | `registry.integration › blocks cross-practitioner patient selection, session writes and linking` ; `study.integration › another practitioner cannot reach a study episode` |
 | ETU-51 | Les pages d’administration et les exports sont refusés aux visiteurs anonymes et aux praticiens ; l’export de recherche est aussi refusé aux administrateurs ; le gestionnaire de données n’accède qu’à son espace. | H | `access.integration › anonymous visitors cannot render any admin page or download the export` ; `› practitioners cannot access admin pages, including direct links and exports` ; `› the research data space is reserved to data managers, who see no care data` |
 | ETU-52 | Les liens patients et les liens de rappel sont des jetons à haute entropie dont seule l’empreinte est stockée. | H | Revue de code (`lib/tokens.ts`) |
+| ETU-53 | La route des tâches planifiées n’accepte qu’un secret partagé (`JOBS_SECRET` ou `CRON_SECRET`, 16 caractères au moins), comparé en temps constant ; sans secret valable, elle est désactivée. | M | `jobs-auth › the scheduler route stays disabled without a usable secret` ; `› the scheduler route accepts either JOBS_SECRET or CRON_SECRET as a bearer token` ; `› the scheduler route refuses a missing, malformed or wrong token` |
 
 ## Contrôles manuels
 

@@ -117,23 +117,30 @@ parcours réels et ne modifient pas les droits d’accès.
    **Frankfurt (eu-central-1)** ou Paris — la variable `DATABASE_URL` est ajoutée
    automatiquement au projet.
 3. Ajouter la variable d'environnement `APP_BASE_URL` = l'URL publique du projet
-   (ex. `https://suivipatient.vercel.app`) — elle sert à générer les liens patients.
-4. Déployer, puis initialiser la base depuis votre machine :
+   (ex. `https://suivipatient.vercel.app`) — elle sert à générer les liens patients —
+   et `CRON_SECRET` (au moins 16 caractères aléatoires) pour les tâches planifiées.
+4. Déployer en production : la construction applique les migrations
+   (`scripts/migrate-production.mjs`, production uniquement ; les prévisualisations ne
+   modifient jamais le schéma). Puis créer le compte admin depuis votre machine :
 
    ```bash
-   DATABASE_URL="<url de la base Neon>" npm run db:migrate
    DATABASE_URL="<url>" npm run create-admin -- admin@institut.fr "Institut ROP" "MotDePasseFort"
    ```
 
-   (`npm run db:seed` charge les données de démonstration — à réserver à un
-   environnement de test, pas à la production.)
+   (`npm run db:seed` charge les données de démonstration, avec un mot de passe
+   public : jamais sur la production.)
 5. Se connecter sur `/praticien/login` avec le compte admin et créer les comptes
    praticiens depuis `/admin/praticiens`.
 
+Procédure complète (variables, comptes, catalogue, planification, dépannage) :
+[docs/deploiement-vercel.md](docs/deploiement-vercel.md). Ce déploiement est un
+prototype : aucune donnée de santé réelle tant que l'hébergement n'est pas certifié HDS.
+
 ## Reste à faire avant le pilote (hors périmètre de ce dépôt)
 
-- Envoi réel des rappels e-mail/SMS : les tâches sont créées en base (`ReminderTask`),
-  il manque le dispatcher vers un prestataire conforme (Brevo, etc.) + cron.
+- Envoi réel des rappels : transport Brevo prêt (`NOTIFY_TRANSPORT=brevo`) et
+  planification quotidienne en place ; signer le contrat de sous-traitance avant tout
+  envoi à de vrais patients. SMS non pris en charge.
 - Validation juridique : mentions, texte de consentement, DPIA, contrat de sous-traitance,
   politique de rétention.
 - MFA admin, politique de mot de passe renforcée, rate limiting.
@@ -174,9 +181,11 @@ valeurs encore à arbitrer sont listées dans `/admin/etudes`.
 - **Intégrité** : corrections tracées champ par champ (ancienne valeur, motif, auteur),
   retrait avec motif et devenir des données, verrouillage de l’étude avec empreinte
   SHA-256 de l’export.
-- **Tâches planifiées** : `POST /api/jobs/tick` avec `Authorization: Bearer $JOBS_SECRET`,
-  à appeler toutes les heures par le planificateur de l’hébergeur (ouverture et
-  expiration des questionnaires, rappels, clôture des suivis à J180).
+- **Tâches planifiées** : `POST /api/jobs/tick` avec `Authorization: Bearer <secret>`
+  (`JOBS_SECRET` ou `CRON_SECRET`), au moins une fois par jour (ouverture et expiration
+  des questionnaires, rappels, clôture des suivis à J180). Sur Vercel, la planification
+  `jobs-tick` de `vercel.json` l’appelle chaque jour à 8 h (heure de Paris) ; ailleurs,
+  tout planificateur peut appeler la route.
 - **Export de recherche** : réservé au rôle gestionnaire de données
   (`npm run create-data-manager -- email "Nom" "MotDePasse"`), depuis `/donnees`. Archive
   ZIP de tables CSV longues, `manifest.csv` (versions, effectifs, SHA-256) et
