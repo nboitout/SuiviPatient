@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "jobs-tick": {
+      "schedule": "0 8 * * *",
+      "timezone": "Europe/Paris",
+      "path": "/api/jobs/tick",
+      "requestMethod": "POST"
+    }
+  }
+}

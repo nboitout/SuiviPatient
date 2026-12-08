@@ -2,6 +2,7 @@ import CreateEpisodeForm from "@/components/CreateEpisodeForm";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requirePractitioner } from "@/lib/auth";
+import { investigationFor } from "@/lib/studies/records";
 
 export default async function NewEpisodePage({
   searchParams,
@@ -10,7 +11,7 @@ export default async function NewEpisodePage({
 }) {
   const user = await requirePractitioner();
   const { patient } = await searchParams;
-  const [patients, profileCount] = await Promise.all([
+  const [patients, profileCount, investigation] = await Promise.all([
     prisma.patient.findMany({
       where: { practitionerId: user.id },
       select: { id: true, code: true, ageBand: true, sex: true },
@@ -19,7 +20,11 @@ export default async function NewEpisodePage({
     prisma.practitionerProfileVersion.count({
       where: { practitionerId: user.id },
     }),
+    investigationFor(user.id),
   ]);
+  const studyOpen = Boolean(
+    investigation?.active && investigation.accepted && investigation.status === "RECRUITING",
+  );
   return (
     <>
       <h1>Créer un épisode de suivi</h1>
@@ -35,6 +40,12 @@ export default async function NewEpisodePage({
           séances. <Link href="/praticien/compte">Compléter mon profil</Link>
         </div>
       ) : null}
+      {investigation?.active && !investigation.accepted ? (
+        <div className="notice notice-info">
+          Pour inclure des patients dans l’étude PELVIS-ROP, acceptez d’abord la
+          version en vigueur du protocole. <Link href="/praticien/etude">Page Étude</Link>
+        </div>
+      ) : null}
       <CreateEpisodeForm
         patients={patients}
         initialPatientId={
@@ -42,6 +53,7 @@ export default async function NewEpisodePage({
         }
         today={new Date().toISOString().slice(0, 10)}
         protocolVersion={user.protocolVersion ?? "protocole-v1.0"}
+        studyOpen={studyOpen}
       />
     </>
   );

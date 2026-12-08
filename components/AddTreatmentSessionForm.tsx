@@ -5,18 +5,20 @@ import {
   addSessionAction,
   type RegistryActionState,
 } from "@/app/praticien/registry-actions";
-import TreatmentSessionFields from "./TreatmentSessionFields";
+import TreatmentSessionFields, { type StudySessionContext } from "./TreatmentSessionFields";
 
 export default function AddTreatmentSessionForm({
   episodeId,
   nextIndex,
   today,
   protocolVersion,
+  study = null,
 }: {
   episodeId: string;
   nextIndex: number;
   today: string;
   protocolVersion: string;
+  study?: StudySessionContext | null;
 }) {
   const { state, submit, pending } = useRegistryForm<RegistryActionState>(
     addSessionAction.bind(null, episodeId),
@@ -41,6 +43,7 @@ export default function AddTreatmentSessionForm({
         nextIndex={nextIndex}
         today={today}
         protocolVersion={protocolVersion}
+        study={study}
       />
       {state.error ? (
         <p className="notice notice-danger" role="alert">

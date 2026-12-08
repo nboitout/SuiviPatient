@@ -11,12 +11,14 @@ import { INDICATIONS, AGE_BANDS } from "@/lib/questionnaires";
 import { DURATIONS, MEDICAL_ASSESSMENTS } from "@/lib/registry";
 import { Field, SelectOptions } from "./RegistryFields";
 import TreatmentSessionFields from "./TreatmentSessionFields";
+import StudyEnrolmentFields from "./StudyEnrolmentFields";
 
 export default function CreateEpisodeForm({
   patients,
   initialPatientId,
   today,
   protocolVersion,
+  studyOpen = false,
 }: {
   patients: {
     id: string;
@@ -27,8 +29,11 @@ export default function CreateEpisodeForm({
   initialPatientId: string;
   today: string;
   protocolVersion: string;
+  // Investigateur actif d'une étude ouverte aux inclusions.
+  studyOpen?: boolean;
 }) {
   const [patientId, setPatientId] = useState(initialPatientId);
+  const [studyEnrol, setStudyEnrol] = useState(false);
   const selectedPatient = patients.find((p) => p.id === patientId);
   const { state, submit, pending } = useRegistryForm<CreateEpisodeState>(
     createEpisodeAction,
@@ -39,10 +44,17 @@ export default function CreateEpisodeForm({
     return (
       <div className="card" style={{ maxWidth: 560 }}>
         <h2>Suivi créé ✓</h2>
+        {state.subjectRef ? (
+          <p className="notice notice-info">
+            Patient inclus dans l’étude PELVIS-ROP sous l’identifiant{" "}
+            <strong>{state.subjectRef}</strong>. Il doit remplir le questionnaire
+            initial avant la première séance.
+          </p>
+        ) : null}
         <p>
-          Remettez ce lien ou ce QR code au patient. Il est valable 45 jours et
-          peut être régénéré depuis la fiche épisode (l&apos;ancien lien sera
-          alors révoqué).
+          Remettez ce lien ou ce QR code au patient. Il est valable{" "}
+          {state.linkDays ?? 45}{" "}jours et peut être régénéré depuis la fiche
+          épisode (l&apos;ancien lien sera alors révoqué).
         </p>
         <p className="notice notice-info" style={{ wordBreak: "break-all" }}>
           {state.link}
@@ -238,7 +250,16 @@ export default function CreateEpisodeForm({
           />
         </Field>
       </fieldset>
-      <TreatmentSessionFields today={today} protocolVersion={protocolVersion} />
+      {studyOpen ? (
+        <StudyEnrolmentFields
+          today={today}
+          enabled={studyEnrol}
+          onEnabledChange={setStudyEnrol}
+        />
+      ) : null}
+      {studyEnrol ? null : (
+        <TreatmentSessionFields today={today} protocolVersion={protocolVersion} />
+      )}
       <label className="choice-item">
         <input type="checkbox" name="contextConsent" required />
         <span>
@@ -257,7 +278,11 @@ export default function CreateEpisodeForm({
         type="submit"
         disabled={pending}
       >
-        {pending ? "Création…" : "Créer l’épisode et le lien patient"}
+        {pending
+          ? "Création…"
+          : studyEnrol
+            ? "Inclure le patient et créer son lien"
+            : "Créer l’épisode et le lien patient"}
       </button>
     </form>
   );

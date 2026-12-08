@@ -1,6 +1,13 @@
 // Shared vocabulary and strict validation for practitioner-entered records.
 // These labels describe observations, not validated anatomical correspondences.
 import { AGE_BANDS, INDICATIONS } from "./questionnaires";
+import { civilDate, isTime } from "./studies/time";
+import {
+  FIDELITY_CHECKLIST,
+  FORCE_BANDS,
+  PROTOCOL_LEVELS,
+  ZONE_ROLES,
+} from "./studies/pelvis-rop";
 
 export const PRACTICE_SETTINGS = {
   cabinet: "Cabinet individuel",
@@ -75,28 +82,41 @@ export interface ZoneInput {
   durationSeconds: number | null;
   findingsBefore: string | null;
   findingsAfter: string | null;
+  // Séances d'étude uniquement (null sinon).
+  territoryCode: string | null;
+  protocolLevel: string | null;
+  zoneRole: string | null;
+  forceBand: string | null;
+  forceNewtons: number | null;
 }
 export interface SessionInput {
   sessionIndex: number;
   performedAt: Date;
+  // Local start time (HH:MM, Paris); required for study sessions.
+  startTime: string | null;
+  // Study only: the practitioner records that session 1 took place before
+  // the baseline questionnaire (protocol deviation).
+  baselineMissingAck: boolean;
   protocolVersion: string;
   atlasVersion: string | null;
   durationMinutes: number;
   deviations: string | null;
   immediateResponse: string | null;
   concurrentCareChanges: string | null;
+  // Séances d'étude : réponses à la check-list de fidélité.
+  fidelity: Record<string, "oui" | "non"> | null;
   zones: ZoneInput[];
 }
 
-function fail(label: string): never {
+export function fail(label: string): never {
   throw new RegistryValidationError(`${label} : valeur manquante ou invalide.`);
 }
-function object(value: unknown): Record<string, unknown> {
+export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("Formulaire");
   return value as Record<string, unknown>;
 }
-function text(
+export function text(
   value: unknown,
   label: string,
   max: number,
@@ -111,7 +131,7 @@ function text(
   if (required && !result) fail(label);
   return result || null;
 }
-function choice(
+export function choice(
   value: unknown,
   choices: object,
   label: string,
@@ -121,7 +141,7 @@ function choice(
   if (result && !Object.hasOwn(choices, result)) fail(label);
   return result;
 }
-function integer(
+export function integer(
   value: unknown,
   label: string,
   min: number,
@@ -149,7 +169,8 @@ export function dateOnly(value: unknown, label = "Date"): Date {
     !Number.isFinite(date.getTime()) ||
     date.toISOString().slice(0, 10) !== value ||
     value < "1900-01-01" ||
-    value > new Date().toISOString().slice(0, 10)
+    // Calendar date in France: at 00:30 in Paris the UTC date is still the day before.
+    value > civilDate(new Date()).toISOString().slice(0, 10)
   )
     fail(label);
   return date;
@@ -208,13 +229,59 @@ export function parseProfile(form: FormData): ProfileInput {
     trainings,
   };
 }
-export function parseSession(value: unknown): SessionInput {
+function parseFidelity(value: unknown): Record<string, "oui" | "non"> {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const answers: Record<string, "oui" | "non"> = {};
+  for (const item of FIDELITY_CHECKLIST) {
+    const answer = (raw as Record<string, unknown>)[item.id];
+    if (answer !== "oui" && answer !== "non")
+      throw new RegistryValidationError(
+        `Check-list de fidélité : répondez à « ${item.label} ».`,
+      );
+    answers[item.id] = answer;
+  }
+  return answers;
+}
+
+// Codage d'étude d'une zone : territoire du catalogue, niveau, rôle, force.
+// Le territoire est vérifié contre le catalogue actif lors de l'écriture.
+function studyZone(z: Record<string, unknown>, label: string, study: boolean) {
+  if (!study)
+    return {
+      territoryCode: null,
+      protocolLevel: null,
+      zoneRole: null,
+      forceBand: null,
+      forceNewtons: null,
+    };
+  const territoryCode = text(z.territoryCode, `${label} : territoire`, 40, true)!;
+  const newtons = z.forceNewtons == null || z.forceNewtons === "" ? null : Number(z.forceNewtons);
+  if (newtons !== null && (!Number.isFinite(newtons) || newtons <= 0 || newtons > 200))
+    fail(`${label} : force mesurée (N)`);
+  return {
+    territoryCode,
+    protocolLevel: choice(z.protocolLevel, PROTOCOL_LEVELS, `${label} : niveau du protocole`)!,
+    zoneRole: choice(z.zoneRole, ZONE_ROLES, `${label} : rôle de la zone`)!,
+    forceBand: choice(z.forceBand, FORCE_BANDS, `${label} : force appliquée`)!,
+    forceNewtons: newtons,
+  };
+}
+
+export function parseSession(
+  value: unknown,
+  options: { study?: boolean } = {},
+): SessionInput {
   const s = object(value);
   if (!Array.isArray(s.zones) || s.zones.length < 1 || s.zones.length > 20)
     fail("Zones traitées (1 à 20)");
+  const startTime = s.startTime == null || s.startTime === "" ? null : s.startTime;
+  if (startTime !== null && !isTime(startTime)) fail("Heure de début de séance");
+  if (options.study && startTime === null) fail("Heure de début de séance");
   return {
     sessionIndex: integer(s.sessionIndex, "Numéro de séance", 1, 1000)!,
     performedAt: dateOnly(s.performedAt, "Date de séance"),
+    startTime,
+    baselineMissingAck: options.study === true && s.baselineMissingAck === true,
     protocolVersion: text(
       s.protocolVersion,
       "Version du protocole",
@@ -235,9 +302,12 @@ export function parseSession(value: unknown): SessionInput {
       "Évolution des autres traitements",
       1000,
     ),
-    zones: s.zones.map((entry) => {
+    fidelity: options.study ? parseFidelity(s.fidelity) : null,
+    zones: s.zones.map((entry, index) => {
       const z = object(entry);
+      const label = `Zone ${index + 1}`;
       return {
+        ...studyZone(z, label, options.study === true),
         site: choice(z.site, SITES, "Site")!,
         zoneLabel: text(z.zoneLabel, "Zone / repère", 160, true)!,
         side: choice(z.side, SIDES, "Côté")!,
@@ -245,10 +315,10 @@ export function parseSession(value: unknown): SessionInput {
         intensity: choice(z.intensity, INTENSITIES, "Intensité")!,
         durationSeconds: integer(
           z.durationSeconds,
-          "Durée de stimulation en secondes",
+          `${label} : durée de stimulation en secondes`,
           1,
           14400,
-          false,
+          options.study === true,
         ),
         findingsBefore: text(z.findingsBefore, "Observation avant", 500),
         findingsAfter: text(z.findingsAfter, "Observation après", 500),
@@ -268,6 +338,9 @@ export function parseEpisode(form: FormData) {
   const contactEmail = text(form.get("contactEmail"), "E-mail", 254);
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))
     fail("E-mail");
+  // An enrolled study episode is created before any treatment: the first
+  // session is recorded once the baseline questionnaire has been completed.
+  const studyMode = form.get("studyEnrol") === "on";
   if (form.get("contextConsent") !== "on")
     throw new RegistryValidationError(
       "Confirmez l’accord du patient pour consigner les informations de suivi.",
@@ -322,7 +395,9 @@ export function parseEpisode(form: FormData) {
       "Attentes du patient",
       500,
     ),
-    session: parseSession(readJson(form.get("session"), "Séance")),
+    session: studyMode
+      ? null
+      : parseSession(readJson(form.get("session"), "Séance")),
   };
 }
 
