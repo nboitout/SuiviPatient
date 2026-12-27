@@ -54,11 +54,16 @@ export async function withdrawFromStudy(
       where: { episodeId, status: "SCHEDULED" },
       data: { status: "CANCELLED" },
     });
-    // Opposition à l'utilisation des données : le consentement de
-    // participation est retiré et le sujet sort de l'export de recherche.
+    // Opposition à l'utilisation des données : les accords de participation et
+    // d'usage collectif sont retirés ; le sujet sort de l'export de recherche
+    // et des indicateurs du réseau.
     if (input.dataRetention === "ERASE")
       await tx.consentRecord.updateMany({
-        where: { episodeId, type: "STUDY_PARTICIPATION", withdrawnAt: null },
+        where: {
+          episodeId,
+          type: { in: ["STUDY_PARTICIPATION", "AGGREGATED_RESEARCH"] },
+          withdrawnAt: null,
+        },
         data: { withdrawnAt: now },
       });
     await tx.episode.update({ where: { id: episodeId }, data: { status: "COMPLETED" } });
