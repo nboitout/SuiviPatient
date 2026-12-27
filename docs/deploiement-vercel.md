@@ -14,7 +14,8 @@ puis `scripts/migrate-production.mjs`, qui lance `prisma migrate deploy` :
   prévisualisations et les constructions locales ne modifient jamais le schéma ;
 - après une construction réussie : un code qui ne compile pas ne migre rien ;
 - avec la connexion directe si elle existe (`DATABASE_URL_UNPOOLED` ou
-  `POSTGRES_URL_NON_POOLING`, ajoutées par l'intégration Neon), sinon `DATABASE_URL` ;
+  `POSTGRES_URL_NON_POOLING`, ajoutées par l'intégration Neon), sinon `DATABASE_URL`,
+  dont l'hôte Neon « -pooler » est remplacé par l'hôte direct ;
 - une migration en échec fait échouer la construction : le déploiement précédent
   reste en ligne.
 
@@ -72,10 +73,12 @@ l'export, réservées à une autorisation écrite).
 1. Renseigner les variables ci-dessus.
 2. Fusionner la pull request sur `main`. Dans le journal de construction, les lignes
    de `prisma migrate deploy` doivent indiquer les migrations appliquées.
-3. Si la construction échoue avec **P3005** (« The database schema is not empty »),
-   la base a été créée sans migrations (par exemple avec `db push`). Vérifier qu'elle
-   ne contient rien à garder, la réinitialiser depuis votre machine, puis relancer le
-   déploiement :
+3. Base créée sans migrations (`db push`, cas de la base de juillet 2026) : le script
+   compare son schéma à celui de la V1 (`prisma/baseline-v1.prisma`). S'il est
+   identique, il la marque comme V1 puis applique les migrations suivantes, en
+   conservant les données. S'il diffère, il s'arrête avec « schéma différent de la
+   V1 » sans rien modifier : examiner la différence affichée dans le journal. Pour une
+   base qui ne contient rien à garder, la réinitialiser depuis votre machine :
 
    ```powershell
    $env:DATABASE_URL = "<url non poolée de la base>"
@@ -124,8 +127,8 @@ appliquer `npm run db:migrate` à la main.
 
 | Symptôme | Cause probable |
 |---|---|
-| Construction en échec, P3005 | base créée sans migrations : voir l'étape 3 |
-| Construction en échec, P1001 | URL de la base incorrecte ou base injoignable |
+| Construction en échec, « schéma différent de la V1 » | base créée sans migrations et modifiée depuis : voir l'étape 3 |
+| Construction en échec, P1001 | URL de la base incorrecte, ou base injoignable après 30 s d'attente |
 | Construction en échec, P3009 | une migration a échoué auparavant : corriger, puis `npx prisma migrate resolve --rolled-back <nom>` et relancer |
 | `jobs-tick` répond 404 | `CRON_SECRET` absent ou trop court, ou déploiement antérieur à la variable |
 | `jobs-tick` répond 401 | secret différent de celui de la variable |
