@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import PatientFlow from "@/components/PatientFlow";
 import { FORMS, type FormDef } from "@/lib/questionnaires";
-import { defaultPolicy } from "@/lib/instruments";
+import { defaultPolicy, type UsabilityPolicy } from "@/lib/instruments";
+import { currentUser } from "@/lib/auth";
 import {
   buildDiaryForm,
   buildStudyForm,
@@ -30,14 +31,18 @@ const DIARIES: { type: DiaryType; label: string }[] = [
 ];
 const TIMEPOINTS = ["STUDY_T0", "STUDY_S1", "STUDY_EOC", "STUDY_D90", "STUDY_D180"] as const;
 
-// Questionnaires de l'étude : affichés seulement s'ils sont utilisables
-// (licence obtenue et texte officiel vérifié ; libellés provisoires hors
-// production avec STUDY_ALLOW_PENDING_TEXT=1).
-function studyPreview(params: { carnet?: string; etude?: string; temps?: string }): {
+// Questionnaires de l'étude : affichés au public seulement s'ils sont
+// utilisables (licence obtenue et texte officiel vérifié). Un compte connecté
+// (praticien, institut, recherche) les voit aussi avec les libellés
+// provisoires, signalés comme tels : rien n'est enregistré ici, et le recueil
+// auprès des patients reste fermé (voir defaultPolicy).
+function studyPreview(
+  params: { carnet?: string; etude?: string; temps?: string },
+  policy: UsabilityPolicy,
+): {
   key: string;
   form: FormDef | null;
 } | null {
-  const policy = defaultPolicy();
   try {
     if (params.carnet && DIARIES.some((d) => d.type === params.carnet))
       return {
@@ -68,7 +73,8 @@ export default async function QuestionnairePreviewPage({
 }) {
   const params = await searchParams;
   const { questionnaire } = params;
-  const study = studyPreview(params);
+  const signedIn = Boolean(await currentUser());
+  const study = studyPreview(params, signedIn ? { allowPendingText: true } : defaultPolicy());
   const kind = study ? "" : questionnaire === "D2" || questionnaire === "D21" ? questionnaire : "T0";
   return (
     <main className="container" style={{ paddingTop: 24 }}>
@@ -133,7 +139,8 @@ export default async function QuestionnairePreviewPage({
           <div className="notice notice-info" style={{ marginTop: 16 }}>
             Ce questionnaire n’est pas encore disponible en aperçu : il utilise des
             instruments validés dont la licence ou le texte officiel français ne sont
-            pas encore en place.
+            pas encore en place. Connectez-vous à votre espace pour voir la version de
+            travail.
           </div>
         )
       ) : (

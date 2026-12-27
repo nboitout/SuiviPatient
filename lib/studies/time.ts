@@ -63,3 +63,10 @@ export function civilDate(instant: Date, timeZone = STUDY_TIME_ZONE): Date {
 export function dayDiff(from: Date, to: Date): number {
   return Math.round((to.getTime() - from.getTime()) / 86400000);
 }
+
+// Jours civils (Paris) entre la dernière séance connue à cet instant et
+// l'instant donné ; null sans séance. Les séances sont des dates civiles.
+export function daysSinceLastSession(sessions: Date[], at: Date): number | null {
+  const days = sessions.map((s) => dayDiff(s, civilDate(at))).filter((d) => d >= 0);
+  return days.length > 0 ? Math.min(...days) : null;
+}

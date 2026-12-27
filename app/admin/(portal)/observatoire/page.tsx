@@ -23,14 +23,15 @@ export default async function AdminDashboard() {
       <p className="muted" style={{ maxWidth: 760 }}>
         Données agrégées et pseudonymisées. Ces indicateurs mesurent l&apos;évolution{" "}
         <strong>ressentie par les patients</strong> (amélioration rapportée), pas une efficacité
-        clinique démontrée. Les cellules portant sur moins de {MIN_CELL_SIZE} épisodes sont
+        clinique démontrée. Seuls comptent les patients ayant accepté l&apos;usage collectif de
+        leurs réponses. Les cellules portant sur moins de {MIN_CELL_SIZE} épisodes sont
         masquées pour limiter le risque de ré-identification.
       </p>
 
       <div className="stat-row">
         <div className="stat-tile">
           <div className="stat-value">{m.episodeCount}</div>
-          <div className="stat-label">Épisodes de suivi</div>
+          <div className="stat-label">Épisodes avec accord</div>
         </div>
         <div className="stat-tile">
           <div className="stat-value">{m.practitionerCount}</div>

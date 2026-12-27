@@ -115,6 +115,29 @@ l'export, réservées à une autorisation écrite).
   Les questionnaires d'étude restent verrouillés sur tout déploiement Vercel tant que
   leur texte officiel n'est pas saisi.
 
+## Étude fictive pour une démonstration
+
+`npm run demo-study -- load` ajoute 4 praticiens et 32 patients fictifs (inclusions,
+séances, questionnaires remplis ou manqués, événements indésirables, retraits). Tout
+est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
+Les évolutions sont écrites à la main ; elles ne disent rien de l'effet de la méthode.
+
+Depuis votre machine, avec la même variable `DATABASE_URL` que pour créer les comptes :
+
+```powershell
+$env:DATABASE_URL = "<url non poolée de la base>"
+npm run demo-study -- load      # affiche les adresses et un mot de passe aléatoire
+npm run demo-study -- remove    # supprime tout ce qui a été ajouté
+Remove-Item Env:DATABASE_URL
+```
+
+Le chargement est refusé si l'étude contient déjà une inclusion. L'étude garde son
+statut ; le catalogue provisoire des territoires est activé s'il n'y en a aucun, puis
+remis en brouillon à la suppression. **À supprimer avant toute inclusion réelle.**
+
+Un compte connecté voit les questionnaires de l'étude dans `/questionnaires/apercu`,
+avec leurs libellés provisoires signalés. Rien n'y est enregistré.
+
 ## Prévisualisations
 
 Les déploiements de prévisualisation ne migrent jamais la base. S'ils partagent la

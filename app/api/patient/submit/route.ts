@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { findEpisodeByToken, currentOpenTask, scheduleFollowUps } from "@/lib/episodes";
-import { QUESTIONNAIRE_VERSION, validateAnswers, type Answers } from "@/lib/questionnaires";
+import {
+  keepVisibleAnswers,
+  QUESTIONNAIRE_VERSION,
+  validateAnswers,
+  type Answers,
+} from "@/lib/questionnaires";
 import { evaluate } from "@/lib/alerts";
 import { defaultPolicy } from "@/lib/instruments";
 import { FormUnavailableError, resolveTaskForm, scoreAnswers } from "@/lib/studies/forms";
 import { STUDY_CONSENT } from "@/lib/studies/consent-texts";
 import { reanchorCycles } from "@/lib/studies/records";
+import { daysSinceLastSession } from "@/lib/studies/time";
 import type { ConsentType } from "@prisma/client";
 
 // Soumission patient. Le jeton d'épisode fait office d'authentification.
@@ -98,15 +104,23 @@ export async function POST(req: NextRequest) {
       { status: 422 },
     );
   }
-  // Seuls les champs du formulaire sont conservés.
-  const allowed = new Set(form.fields.map((f) => f.id));
-  const kept: Answers = Object.fromEntries(
-    Object.entries(answers).filter(([key]) => allowed.has(key)),
-  );
+  const kept: Answers = keepVisibleAnswers(form, answers);
 
   const userAgent = req.headers.get("user-agent")?.slice(0, 255) ?? null;
   const now = new Date();
-  const candidates = evaluate(task.kind, kept);
+  const sessions =
+    task.kind === "D2"
+      ? await prisma.treatmentSession.findMany({
+          where: { episodeId: episode.id },
+          select: { performedAt: true },
+        })
+      : [];
+  const candidates = evaluate(task.kind, kept, {
+    daysSinceSession: daysSinceLastSession(
+      sessions.map((s) => s.performedAt),
+      now,
+    ),
+  });
 
   const response = await prisma.$transaction(async (tx) => {
     // Consentements donnés lors de cette soumission

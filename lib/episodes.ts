@@ -61,16 +61,7 @@ export async function scheduleFollowUps(episodeId: string, baselineDate: Date): 
   }
 }
 
-export const INDICATION_LABELS: Record<string, string> = {
-  douleur_mobilite: "Douleur / mobilité",
-  digestif: "Confort digestif",
-  stress_anxiete: "Stress / anxiété",
-  sommeil: "Sommeil",
-  fatigue: "Fatigue",
-  pelvien_urogenital: "Pelvien / uro-génital",
-  post_trauma_chirurgie: "Post-trauma / post-chirurgie",
-  autre: "Autre",
-};
+export { INDICATION_LABELS } from "./labels";
 
 export const FORM_KIND_LABELS: Record<string, string> = {
   T0: "Questionnaire initial (T0)",

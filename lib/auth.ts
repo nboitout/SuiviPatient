@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "./db";
 import { generateToken, hashToken } from "./tokens";
 import { logAudit } from "./audit";
+import { loginBlocked } from "./login-limit";
 import type { Role, User } from "@prisma/client";
 
 const SESSION_COOKIE = "sp_session";
@@ -13,10 +14,18 @@ export async function login(
   email: string,
   password: string,
   allowedRoles?: Role[],
-): Promise<User | null> {
-  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
+): Promise<User | "BLOCKED" | null> {
+  const address = email.toLowerCase().trim();
+  const user = await prisma.user.findUnique({ where: { email: address } });
+  if (await loginBlocked(user?.id ?? null, address)) {
+    await logAudit(user?.id ?? null, "LOGIN", {
+      detail: user ? undefined : address,
+      outcome: "TOO_MANY_ATTEMPTS",
+    });
+    return "BLOCKED";
+  }
   if (!user) {
-    await logAudit(null, "LOGIN", { detail: email, outcome: "UNKNOWN_USER" });
+    await logAudit(null, "LOGIN", { detail: address, outcome: "UNKNOWN_USER" });
     return null;
   }
   const ok = await bcrypt.compare(password, user.passwordHash);
