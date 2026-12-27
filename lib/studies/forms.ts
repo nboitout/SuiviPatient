@@ -29,16 +29,6 @@ const TIMEPOINT_TEXT: Record<StudyTimepoint, { title: string; intro: string; est
     intro: "Quelques questions sur ce que vous pensez des séances.",
     estimated: "≈ 2 minutes",
   },
-  STUDY_MAIN: {
-    title: `Bilan à ${PELVIS_ROP.mainDay / 7} semaines`,
-    intro: `Ce questionnaire fait le point ${PELVIS_ROP.mainDay / 7} semaines après votre première séance.`,
-    estimated: "≈ 10 minutes",
-  },
-  STUDY_FINAL: {
-    title: `Bilan à ${PELVIS_ROP.finalDay / 7} semaines`,
-    intro: `Dernier bilan de l’étude, ${PELVIS_ROP.finalDay / 7} semaines après votre première séance.`,
-    estimated: "≈ 15 minutes",
-  },
 };
 
 export function isStudyTimepoint(kind: string): kind is StudyTimepoint {
@@ -108,33 +98,39 @@ export function buildStudyForm(
   );
 }
 
-// Point de décision après chaque séance : questions du suivi à 48 h, et retour
-// au fonctionnement habituel (livre, chapitre 2, 9.4).
+// Point de décision J3-J4 après chaque séance (livre, chapitre 2, 9.4) : gêne
+// du jour, comme avant la première séance, retour au fonctionnement habituel,
+// et réactions (questions du suivi à 48 h).
+const MAIN_SYMPTOM = instrument("MAIN_SYMPTOM");
 export const POST_SESSION_FORM: FormDef = {
   ...FORM_D2,
   kind: "STUDY_POST",
   version: `${PELVIS_ROP.protocolVersion}/STUDY_POST`,
+  instruments: [{ code: MAIN_SYMPTOM.code, version: MAIN_SYMPTOM.version }],
   title: "Quelques jours après votre séance",
   intro: "Comment allez-vous depuis votre dernière séance ? Ce questionnaire prend moins de 2 minutes.",
   estimated: "≈ 2 minutes",
-  fields: FORM_D2.fields.flatMap((f): FieldDef[] =>
-    f.id === "symptom_change"
-      ? [
-          f,
-          {
-            id: "usual_function",
-            type: "single",
-            label: "Avez-vous retrouvé votre fonctionnement habituel ?",
-            required: true,
-            options: [
-              { value: "oui", label: "Oui" },
-              { value: "en_partie", label: "En partie" },
-              { value: "non", label: "Non" },
-            ],
-          },
-        ]
-      : [f],
-  ),
+  fields: [
+    ...MAIN_SYMPTOM.items.map((f) => ({ ...f, id: `${MAIN_SYMPTOM.code}.${f.id}` })),
+    ...FORM_D2.fields.flatMap((f): FieldDef[] =>
+      f.id === "symptom_change"
+        ? [
+            f,
+            {
+              id: "usual_function",
+              type: "single",
+              label: "Avez-vous retrouvé votre fonctionnement habituel ?",
+              required: true,
+              options: [
+                { value: "oui", label: "Oui" },
+                { value: "en_partie", label: "En partie" },
+                { value: "non", label: "Non" },
+              ],
+            },
+          ]
+        : [f],
+    ),
+  ],
 };
 
 export function buildDiaryForm(

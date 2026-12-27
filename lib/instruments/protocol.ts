@@ -11,6 +11,36 @@ function count(id: string, label: string, max: number, unit = "jours"): FieldDef
   return { id, type: "numeric", label, required: true, min: 0, max, unit };
 }
 
+// Mesure principale : gêne du jour, posée avant la première séance puis à
+// J3-J4 après chaque séance, avec les mêmes mots.
+export const MAIN_SYMPTOM: InstrumentDef = {
+  code: "MAIN_SYMPTOM",
+  name: "Symptôme principal",
+  version: "0.1",
+  scoringVersion: "valeurs-v1",
+  language: "fr-FR",
+  recallPeriod: "aujourd’hui",
+  licence: { holder: "Protocole PELVIS-ROP", kind: "protocol", obtained: true },
+  text: "protocol",
+  intro: "Pensez au symptôme pour lequel vous consultez.",
+  items: [
+    nrs(
+      "intensity",
+      "Intensité de votre symptôme principal aujourd’hui",
+      "Aucun symptôme",
+      "Pire imaginable",
+    ),
+    nrs(
+      "limitation",
+      "Gêne dans vos activités quotidiennes aujourd’hui",
+      "Aucune gêne",
+      "Gêne maximale",
+    ),
+  ],
+  score: (a) => ["intensity", "limitation"].map((id) => single(a, id)),
+  mcid: [],
+};
+
 export const MENSTRUAL_PAIN: InstrumentDef = {
   code: "MENSTRUAL_PAIN",
   name: "Douleur des règles (échelle numérique)",

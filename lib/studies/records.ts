@@ -3,15 +3,20 @@
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { RegistryValidationError } from "../registry";
-import { PELVIS_ROP, STUDY_INDICATIONS, type StudyIndication } from "./pelvis-rop";
+import { choice, RegistryValidationError } from "../registry";
+import {
+  COURSE_END_REASONS,
+  PELVIS_ROP,
+  STUDY_INDICATIONS,
+  type StudyIndication,
+} from "./pelvis-rop";
 import type { EnrolmentInput, ScreeningInput } from "./enrolment";
 import {
   cycleStarts,
   cycleTask,
   enrolmentTasks,
   followUpOutcome,
-  postSessionTask,
+  postSessionTasks,
   treatmentTasks,
   type TaskSpec,
 } from "./schedule";
@@ -253,9 +258,9 @@ export async function startStudyTreatment(
   });
 }
 
-// Après chaque séance d'étude : écart si elle sort du plan (nombre ou délai),
-// et point de décision. Un point précédent resté sans réponse est annulé : la
-// réponse porterait sur deux séances à la fois.
+// Après chaque séance d'étude : écart si elle sort du plan, puis point de
+// décision et carnets. Ceux de la séance précédente restés sans réponse sont
+// annulés : la réponse porterait sur deux séances à la fois.
 export async function planPostSession(
   tx: Tx,
   args: {
@@ -265,41 +270,112 @@ export async function planPostSession(
   },
 ) {
   const enrolment = await tx.studyEnrolment.findUnique({ where: { episodeId: args.episodeId } });
-  if (!enrolment?.firstSessionOn) return;
+  if (!enrolment) return;
+  if (enrolment.courseEndedOn || enrolment.status !== "ENROLLED")
+    throw new RegistryValidationError(
+      "La cure de l’étude est terminée pour ce patient. Pour une séance hors étude, créez un nouvel épisode.",
+    );
   const { id, sessionIndex, performedAt } = args.session;
-  const day = Math.round((performedAt.getTime() - enrolment.firstSessionOn.getTime()) / 86400000);
-  if (sessionIndex > PELVIS_ROP.maxSessions || day > PELVIS_ROP.courseDays)
+  const previous = await tx.treatmentSession.findFirst({
+    where: { episodeId: args.episodeId, sessionIndex: { lt: sessionIndex } },
+    orderBy: { sessionIndex: "desc" },
+  });
+  const gap = previous
+    ? Math.round((performedAt.getTime() - previous.performedAt.getTime()) / 86400000)
+    : null;
+  if (
+    sessionIndex > PELVIS_ROP.maxSessions ||
+    (gap !== null && gap < PELVIS_ROP.postSessionDay)
+  )
     await tx.protocolDeviation.create({
       data: {
         enrolmentId: enrolment.id,
         sessionId: id,
         code: "SESSION_OUTSIDE_PLAN",
-        detail: `séance ${sessionIndex}, J${day}`,
+        detail: `séance ${sessionIndex}${gap === null ? "" : `, ${gap} j après la précédente`}`,
       },
     });
-  if (enrolment.status !== "ENROLLED") return;
+  const specs = postSessionTasks(
+    enrolment.studyIndication as StudyIndication,
+    performedAt,
+    sessionIndex,
+  );
   await tx.formTask.updateMany({
     where: {
       episodeId: args.episodeId,
-      kind: "STUDY_POST",
-      occurrence: { lt: sessionIndex },
+      OR: [{ kind: "STUDY_POST" }, { kind: "DIARY", diaryType: "BLADDER" }],
       status: { in: ["OPEN", "SCHEDULED"] },
       response: null,
     },
     data: { status: "CANCELLED" },
   });
-  await tx.formTask.create({
-    data: taskData(args.episodeId, postSessionTask(performedAt, sessionIndex), args.now),
+  await tx.formTask.createMany({
+    data: specs.map((s) => taskData(args.episodeId, s, args.now)),
+  });
+}
+
+export function parseCourseEnd(form: FormData) {
+  return choice(
+    form.get("reason"),
+    COURSE_END_REASONS,
+    "Décision",
+  ) as keyof typeof COURSE_END_REASONS;
+}
+
+// Décision du point J3-J4 : pas de nouvelle séance. Le recueil déjà prévu
+// (point en cours, premières règles) va à son terme.
+export async function endStudyCourse(
+  practitionerId: string,
+  episodeId: string,
+  reason: keyof typeof COURSE_END_REASONS,
+  now = new Date(),
+) {
+  return prisma.$transaction(async (tx) => {
+    const enrolment = await tx.studyEnrolment.findFirst({
+      where: { episodeId, episode: { practitionerId } },
+      include: { study: { select: { status: true } } },
+    });
+    if (!enrolment) throw new RegistryValidationError("Épisode indisponible ou accès refusé.");
+    if (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN")
+      throw new RegistryValidationError("Le recueil de l’étude est terminé pour ce patient.");
+    if (!enrolment.firstSessionOn)
+      throw new RegistryValidationError("Aucune séance n’est encore enregistrée.");
+    if (enrolment.courseEndedOn)
+      throw new RegistryValidationError("La décision est déjà enregistrée.");
+    await tx.studyEnrolment.update({
+      where: { id: enrolment.id },
+      data: { courseEndedOn: civilDate(now), courseEndReason: reason },
+    });
+    if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episodeId, now);
+    await tx.auditLog.create({
+      data: {
+        userId: practitionerId,
+        action: "END_STUDY_COURSE",
+        objectType: "StudyEnrolment",
+        objectId: enrolment.id,
+        detail: reason,
+      },
+    });
   });
 }
 
 // Clôt le suivi d'étude dès qu'aucun recueil n'est plus attendu.
-export async function closeFollowUpIfDone(tx: Tx, episodeId: string): Promise<boolean> {
-  const tasks = await tx.formTask.findMany({
-    where: { episodeId },
-    select: { kind: true, status: true },
+export async function closeFollowUpIfDone(tx: Tx, episodeId: string, now: Date): Promise<boolean> {
+  const episode = await tx.episode.findUniqueOrThrow({
+    where: { id: episodeId },
+    select: {
+      linkExpiresAt: true,
+      enrolment: { select: { courseEndedOn: true } },
+      formTasks: { select: { kind: true, status: true } },
+      _count: { select: { treatmentSessions: true } },
+    },
   });
-  const outcome = followUpOutcome(tasks);
+  const outcome = followUpOutcome(
+    episode.formTasks,
+    Boolean(episode.enrolment?.courseEndedOn) ||
+      episode._count.treatmentSessions >= PELVIS_ROP.maxSessions ||
+      episode.linkExpiresAt <= now,
+  );
   if (!outcome) return false;
   await tx.studyEnrolment.update({ where: { episodeId }, data: { status: outcome } });
   await tx.episode.update({ where: { id: episodeId }, data: { status: "COMPLETED" } });

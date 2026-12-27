@@ -252,26 +252,19 @@ async function legacyReminders(now: Date) {
   return sent;
 }
 
-// Dernier bilan passé et plus aucun recueil attendu : le suivi d'étude est clos.
-async function closeEnrolments() {
+// Cure terminée et plus aucun recueil attendu : le suivi d'étude est clos.
+async function closeEnrolments(now: Date) {
   const enrolments = await prisma.studyEnrolment.findMany({
     where: {
       status: "ENROLLED",
+      firstSessionOn: { not: null },
       study: { status: { not: "LOCKED" } },
-      episode: {
-        formTasks: {
-          some: {
-            kind: { in: ["STUDY_FINAL", "STUDY_D180"] },
-            status: { in: ["COMPLETED", "EXPIRED"] },
-          },
-        },
-      },
     },
     select: { episodeId: true },
   });
   let closed = 0;
   for (const { episodeId } of enrolments)
-    if (await prisma.$transaction((tx) => closeFollowUpIfDone(tx, episodeId))) closed += 1;
+    if (await prisma.$transaction((tx) => closeFollowUpIfDone(tx, episodeId, now))) closed += 1;
   return closed;
 }
 
@@ -280,7 +273,7 @@ export async function runTick(now: Date): Promise<TickResult> {
   const opened = await openTasks(now);
   const { sent, failures } = await studyReminders(now);
   const legacy = await legacyReminders(now);
-  const closedEnrolments = await closeEnrolments();
+  const closedEnrolments = await closeEnrolments(now);
   return {
     now: now.toISOString(),
     expired,

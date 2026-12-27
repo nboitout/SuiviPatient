@@ -3,6 +3,7 @@ import { CEQ, EQ5D5L, PGIC, PSS10 } from "./general";
 import {
   BLADDER_DIARY,
   CYCLE_DIARY,
+  MAIN_SYMPTOM,
   MENSTRUAL_PAIN,
   OFF_TARGET,
   STOOL_DIARY,
@@ -12,6 +13,7 @@ import { ICIQ_OAB, ICIQ_UI_SF, IPSS, NIH_CPSI, OABQ_SF } from "./urinary";
 
 export const INSTRUMENTS: Record<string, InstrumentDef> = Object.fromEntries(
   [
+    MAIN_SYMPTOM,
     ICIQ_OAB,
     ICIQ_UI_SF,
     OABQ_SF,

@@ -27,10 +27,9 @@ const choices = [
 
 const DIARIES: { type: DiaryType; label: string }[] = [
   { type: "BLADDER", label: "Carnet mictionnel" },
-  { type: "STOOL", label: "Carnet des selles" },
   { type: "CYCLE", label: "Carnet de cycle" },
 ];
-const TIMEPOINTS = ["STUDY_T0", "STUDY_S1", "STUDY_POST", "STUDY_MAIN", "STUDY_FINAL"] as const;
+const TIMEPOINTS = ["STUDY_T0", "STUDY_S1", "STUDY_POST"] as const;
 
 // Questionnaires de l'étude : affichés au public seulement s'ils sont
 // utilisables (licence obtenue et texte officiel vérifié). Un compte connecté

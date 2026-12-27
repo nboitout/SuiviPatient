@@ -33,7 +33,12 @@ export default async function NewSessionPage({
         include: { territories: { orderBy: { code: "asc" } } },
       })
     : null;
-  if (enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"))
+  if (
+    enrolment &&
+    (enrolment.study.status === "LOCKED" ||
+      enrolment.status !== "ENROLLED" ||
+      enrolment.courseEndedOn)
+  )
     return (
       <>
         <p>
@@ -43,7 +48,9 @@ export default async function NewSessionPage({
         <p className="notice notice-info">
           {enrolment.status === "WITHDRAWN"
             ? "Ce patient est sorti de l’étude : aucune nouvelle séance ne peut être enregistrée dans cet épisode."
-            : "L’étude est verrouillée : les données ne peuvent plus être modifiées."}
+            : enrolment.study.status === "LOCKED"
+              ? "L’étude est verrouillée : les données ne peuvent plus être modifiées."
+              : "La cure de l’étude est terminée pour ce patient. Pour une séance hors étude, créez un nouvel épisode."}
         </p>
       </>
     );

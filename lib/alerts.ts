@@ -140,9 +140,7 @@ export function evaluate(
     case "T0":
     case "STUDY_T0":
       return evaluateT0(answers);
-    case "STUDY_MAIN":
-    case "STUDY_FINAL":
-    // Calendrier d'étude 0.1.
+    // Calendrier d'étude 0.1 (anciens suivis).
     case "STUDY_EOC":
     case "STUDY_D90":
     case "STUDY_D180":

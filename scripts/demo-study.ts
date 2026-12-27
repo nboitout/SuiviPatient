@@ -40,6 +40,7 @@ import {
   acceptStudyProtocol,
   ensureStudy,
   closeFollowUpIfDone,
+  endStudyCourse,
   recordScreening,
   reanchorCycles,
 } from "../lib/studies/records";
@@ -141,8 +142,10 @@ type Reaction = "none" | "short" | "over72h";
 
 function postAnswers(c: Condition, reaction: Reaction): Answers {
   return {
+    "MAIN_SYMPTOM.intensity": Math.round(clamp(c.level + between(-0.05, 0.05)) * 10),
+    "MAIN_SYMPTOM.limitation": Math.round(clamp(c.level + between(-0.1, 0.05)) * 10),
     symptom_change: c.change < -0.05 ? "un_peu_mieux" : "inchange",
-    usual_function: c.change < -0.2 ? "en_partie" : "non",
+    usual_function: c.change < -0.3 ? "oui" : c.change < -0.1 ? "en_partie" : "non",
     reactions: reaction === "none" ? ["aucune"] : ["fatigue", "courbatures"],
     ...(reaction === "none"
       ? {}
@@ -214,13 +217,13 @@ async function submit(taskId: string, condition: Condition, reaction: Reaction, 
       });
     if (periodStart)
       await reanchorCycles(tx, task.episodeId, task.occurrence, periodStart, when);
-    await closeFollowUpIfDone(tx, task.episodeId);
+    await closeFollowUpIfDone(tx, task.episodeId, when);
   });
 }
 
 // ---------- Scénarios ----------
 
-// Variation de la gêne au bilan principal.
+// Variation de la gêne à J3-J4 après la dernière séance.
 const EVOLUTION = { better: -0.38, slight: -0.12, same: 0, worse: 0.16 };
 
 interface Scenario {
@@ -229,8 +232,8 @@ interface Scenario {
   ago: number;
   evolution: keyof typeof EVOLUTION;
   reaction?: Reaction;
-  // Ne remplit pas le questionnaire du bilan principal.
-  missesMain?: boolean;
+  // Ne remplit pas le point J3-J4 de la dernière séance.
+  missesLast?: boolean;
   // Ne répond plus après la première séance.
   silent?: boolean;
   baselineMissing?: boolean;
@@ -253,7 +256,7 @@ const SCENARIOS: Scenario[] = [
   { indication: OAB, ago: 140, evolution: "worse" },
   { indication: OAB, ago: 128, evolution: "slight" },
   { indication: OAB, ago: 96, evolution: "better", fidelityGap: "core_zones" },
-  { indication: OAB, ago: 75, evolution: "same", missesMain: true },
+  { indication: OAB, ago: 75, evolution: "same", missesLast: true },
   { indication: OAB, ago: 38, evolution: "slight" },
   { indication: OAB, ago: 16, evolution: "same" },
   { indication: OAB, ago: 3, evolution: "same" },
@@ -278,7 +281,7 @@ const SCENARIOS: Scenario[] = [
     indication: DYS,
     ago: 122,
     evolution: "same",
-    withdraw: { afterDays: 16, reason: "patient", data: "ERASE" },
+    withdraw: { afterDays: 10, reason: "patient", data: "ERASE" },
   },
   { indication: DYS, ago: 91, evolution: "better" },
   { indication: DYS, ago: 48, evolution: "slight" },
@@ -286,7 +289,7 @@ const SCENARIOS: Scenario[] = [
   { indication: MEN, ago: 222, evolution: "slight" },
   { indication: MEN, ago: 164, evolution: "same" },
   { indication: MEN, ago: 109, evolution: "better", reaction: "short" },
-  { indication: MEN, ago: 70, evolution: "same", missesMain: true },
+  { indication: MEN, ago: 70, evolution: "same", missesLast: true },
   { indication: MEN, ago: 27, evolution: "slight" },
 ];
 
@@ -389,11 +392,12 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
   const episodeId = await enrol(s, index, practitionerId, start);
   const past = (d: Date) => d < realNow;
 
+  // Une ou deux séances si l'amélioration suffit, trois sinon.
+  const sessionDays = s.evolution !== "better" ? [0, 5, 10] : index % 5 === 0 ? [0] : [0, 5];
   // État du patient n jours après la première séance.
   const condition = (day: number): Condition => {
-    const course = clamp(day / PELVIS_ROP.mainDay);
-    const later = day > PELVIS_ROP.mainDay + 7 ? 0.85 : 1;
-    const change = EVOLUTION[s.evolution] * course * later;
+    const course = clamp(day / (sessionDays.at(-1)! + PELVIS_ROP.postSessionDay));
+    const change = EVOLUTION[s.evolution] * course;
     return {
       level: clamp(baseline.level + change),
       general: clamp(baseline.general + change * 0.15),
@@ -409,8 +413,6 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
   }
 
   const day0 = addDays(civilDate(start), 7);
-  // Deux séances si l'amélioration suffit, trois sinon.
-  const sessionDays = s.evolution === "better" ? [0, 6] : [0, 5, 11];
   const withdrawalAt = s.withdraw ? addDays(day0, s.withdraw.afterDays) : null;
   const sessions: string[] = [];
   const seen = new Set<string>();
@@ -419,7 +421,7 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
     const isPost = task.kind === "STUDY_POST";
     if (task.kind === "STUDY_T0") return;
     if (s.silent && task.kind !== "STUDY_S1") return;
-    if (s.missesMain && task.kind === "STUDY_MAIN") return;
+    if (s.missesLast && isPost && task.occurrence === sessionDays.length) return;
     if (task.kind === "DIARY" && random() < 0.12) return;
     const reaction =
       isPost && task.occurrence > 1
@@ -488,6 +490,16 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
     await answer(task);
   }
 
+  // Décision de fin de cure, au point qui suit la dernière séance.
+  const endedAt = new Date(addDays(day0, sessionDays.at(-1)! + 4).getTime() + 12 * 3600_000);
+  if (!s.silent && !s.withdraw && sessions.length === sessionDays.length && past(endedAt))
+    await at(endedAt, () =>
+      endStudyCourse(
+        practitionerId,
+        episodeId,
+        s.evolution === "better" ? "GOAL_REACHED" : s.evolution === "slight" ? "INCOMPLETE" : "RECONSIDER",
+      ),
+    );
   if (s.event && sessions.length > 0) await adverseEvent(s, episodeId, practitionerId, day0, sessions);
   if (s.correction)
     await correction(practitionerId, episodeId, sessions[1], new Date(addDays(day0, 9).getTime()));
@@ -576,7 +588,7 @@ async function closeWindows(episodeId: string, indication: StudyIndication) {
     });
   await prisma.$transaction(async (tx) => {
     const enrolment = await tx.studyEnrolment.findUniqueOrThrow({ where: { episodeId } });
-    if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episodeId);
+    if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episodeId, realNow);
   });
 }
 

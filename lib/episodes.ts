@@ -1,6 +1,5 @@
 import "server-only";
 import { prisma } from "./db";
-import { PELVIS_ROP } from "./studies/pelvis-rop";
 import { hashToken } from "./tokens";
 
 export { currentOpenTask, nextUpcomingTask } from "./studies/schedule";
@@ -73,8 +72,6 @@ export const FORM_KIND_LABELS: Record<string, string> = {
   STUDY_T0: "Questionnaire initial de l’étude",
   STUDY_S1: "Attentes après la séance 1",
   STUDY_POST: "Point 3 à 4 jours après la séance",
-  STUDY_MAIN: `Bilan principal (J${PELVIS_ROP.mainDay})`,
-  STUDY_FINAL: `Dernier bilan (J${PELVIS_ROP.finalDay})`,
   // Calendrier d'étude 0.1 (anciens suivis).
   STUDY_EOC: "Bilan de fin de cure",
   STUDY_D90: "Bilan à 3 mois",

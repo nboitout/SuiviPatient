@@ -28,6 +28,7 @@ const actionLabels: Record<string, string> = {
   ENROL_STUDY: "Inclusion dans une étude",
   UPDATE_STUDY_DATA: "Mise à jour de données d’étude",
   CORRECT_STUDY_DATA: "Correction de données d’étude",
+  END_STUDY_COURSE: "Fin de cure (étude)",
   WITHDRAW_STUDY: "Sortie d’étude",
   RECORD_ADVERSE_EVENT: "Déclaration d’un événement indésirable",
   RECORD_SERIOUS_ADVERSE_EVENT: "Déclaration d’un événement indésirable grave",

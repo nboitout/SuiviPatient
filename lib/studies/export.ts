@@ -171,6 +171,8 @@ export function buildStudyExport(data: ExportData, options: ExportOptions): Stud
       first_session_date: options.calendarDates && e.firstSessionOn ? isoDay(e.firstSessionOn) : null,
       baseline_submitted_day: instantDay(e.baselineSubmittedAt),
       enrolment_status: e.status,
+      course_end_day: civilDay(e.courseEndedOn),
+      course_end_reason: e.courseEndReason,
       withdrawal_day: instantDay(e.withdrawnAt),
       withdrawal_reason: e.withdrawalReason,
       data_retention: e.dataRetention,
@@ -445,7 +447,8 @@ function itemRows(): Row[] {
   const forms = { ...FORMS, [POST_SESSION_FORM.kind]: POST_SESSION_FORM };
   for (const kind of Object.keys(forms).sort(byString))
     for (const f of forms[kind].fields)
-      if (f.type !== "text") rows.push(fieldRow(kind, forms[kind].version ?? QUESTIONNAIRE_VERSION, null, f.id, f));
+      // Les items d'instruments (préfixés) sont déjà décrits plus haut.
+      if (f.type !== "text" && !f.id.includes(".")) rows.push(fieldRow(kind, forms[kind].version ?? QUESTIONNAIRE_VERSION, null, f.id, f));
   return rows;
 }
 

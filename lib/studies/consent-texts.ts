@@ -8,7 +8,7 @@ export const STUDY_CONSENT = {
   title: "Étude PELVIS-ROP",
   paragraphs: [
     "Votre praticien participe à une étude observationnelle sur la réflexothérapie occipito-podale (ROP) et les troubles fonctionnels pelviens. Elle décrit l’évolution des symptômes de patients suivis en ROP, à l’aide de questionnaires validés.",
-    "Participer ne change pas vos séances. Vous remplirez un questionnaire initial avant votre première séance, de courts carnets selon votre situation, un questionnaire très court quelques jours après chaque séance, puis deux bilans, 3 et 6 semaines après la première séance. Chaque questionnaire prend quelques minutes.",
+    "Participer ne change pas vos séances. Vous remplirez un questionnaire initial avant votre première séance, de courts carnets selon votre situation, puis un questionnaire très court 3 à 4 jours après chaque séance. Il y a une à trois séances. Chaque questionnaire prend quelques minutes.",
     "Vos réponses sont pseudonymisées : aucun nom n’est demandé. Elles sont analysées par l’équipe de recherche sous un identifiant d’étude, distinct du code utilisé par votre praticien. Les résultats publiés sont uniquement collectifs.",
     "Votre participation est libre. Vous pouvez arrêter à tout moment en prévenant votre praticien, sans conséquence sur vos soins, et demander que vos données ne soient pas utilisées.",
     "Cette étude ne remplace pas un avis médical. Continuez vos traitements habituels et signalez tout changement à votre praticien.",

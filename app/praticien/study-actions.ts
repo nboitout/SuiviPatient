@@ -4,7 +4,12 @@ import { revalidatePath } from "next/cache";
 import { requirePractitioner } from "@/lib/auth";
 import { RegistryValidationError } from "@/lib/registry";
 import { parseScreening } from "@/lib/studies/enrolment";
-import { acceptStudyProtocol, recordScreening } from "@/lib/studies/records";
+import {
+  acceptStudyProtocol,
+  endStudyCourse,
+  parseCourseEnd,
+  recordScreening,
+} from "@/lib/studies/records";
 import { parseAdverseEvent, recordAdverseEvent } from "@/lib/adverse-events";
 import { applyCorrection, parseCorrection } from "@/lib/corrections";
 import { parseWithdrawal, withdrawFromStudy } from "@/lib/studies/withdrawal";
@@ -80,6 +85,23 @@ export async function withdrawFromStudyAction(
   const user = await requirePractitioner();
   try {
     await withdrawFromStudy(user.id, episodeId, parseWithdrawal(form));
+  } catch (error) {
+    if (error instanceof RegistryValidationError) return { error: error.message };
+    throw error;
+  }
+  revalidatePath(`/praticien/episode/${episodeId}`);
+  revalidatePath("/praticien/etude");
+  return { ok: true };
+}
+
+export async function endStudyCourseAction(
+  episodeId: string,
+  _previous: StudyActionState,
+  form: FormData,
+): Promise<StudyActionState> {
+  const user = await requirePractitioner();
+  try {
+    await endStudyCourse(user.id, episodeId, parseCourseEnd(form));
   } catch (error) {
     if (error instanceof RegistryValidationError) return { error: error.message };
     throw error;

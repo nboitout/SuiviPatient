@@ -33,7 +33,7 @@ const c = (name: string, type: ColumnType, description: string, values?: string)
 const SUBJECT = c("subject_ref", "code", "Identifiant de recherche du sujet (PR-xxxxxx).");
 const DAY = "Jour d’étude : jours écoulés depuis le jour 0 du sujet (négatif avant).";
 const TASK = [
-  c("task_kind", "code", "Temps de mesure ou carnet.", "STUDY_T0, STUDY_S1, STUDY_POST, STUDY_MAIN, STUDY_FINAL, DIARY, T0, D2, D21"),
+  c("task_kind", "code", "Temps de mesure ou carnet.", "STUDY_T0, STUDY_S1, STUDY_POST, DIARY, T0, D2, D21"),
   c("occurrence", "integer", "Rang du recueil répété (carnets), ou numéro de la séance pour STUDY_POST ; 1 sinon."),
   c("diary_type", "code", "Type de carnet.", "BLADDER, STOOL, CYCLE"),
   c("diary_day", "integer", "Jour du carnet mictionnel (1 à 3)."),
@@ -61,6 +61,8 @@ export const TABLES = {
       c("first_session_date", "string", "Date calendaire du jour 0 (AAAA-MM-JJ), vide sauf autorisation explicite."),
       c("baseline_submitted_day", "integer", `Questionnaire initial rempli. ${DAY}`),
       c("enrolment_status", "code", "Statut du sujet.", "ENROLLED, WITHDRAWN, COMPLETED, LOST_TO_FOLLOW_UP"),
+      c("course_end_day", "integer", `Décision de ne pas faire de nouvelle séance. ${DAY}`),
+      c("course_end_reason", "code", "Motif de fin de cure, au point J3-J4.", "GOAL_REACHED, INCOMPLETE, RECONSIDER"),
       c("withdrawal_day", "integer", `Retrait. ${DAY}`),
       c("withdrawal_reason", "code", "Motif du retrait.", "patient, evenement_indesirable, perdu_de_vue, investigateur, deviation, autre"),
       c("data_retention", "code", "Devenir des données en cas de retrait.", "KEEP"),

@@ -193,7 +193,7 @@ export async function POST(req: NextRequest) {
         if (typeof start === "string")
           await reanchorCycles(tx, episode.id, task.occurrence, new Date(`${start}T00:00:00.000Z`), now);
       }
-      if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episode.id);
+      if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episode.id, now);
     } else if (task.kind === "D21") {
       // J21 rempli → épisode de routine terminé
       await tx.episode.update({ where: { id: episode.id }, data: { status: "COMPLETED" } });

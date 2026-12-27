@@ -48,6 +48,8 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
     dataRetention: null,
     baselineSubmittedAt: at("2026-11-01T09:00:00Z"),
     firstSessionOn: d("2026-11-03"),
+    courseEndedOn: null,
+    courseEndReason: null,
     cycleAnchor: null,
     cycleLengthDays: null,
     deviations: [
@@ -141,8 +143,8 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
           },
         },
         {
-          id: "main",
-          kind: "STUDY_MAIN",
+          id: "post",
+          kind: "STUDY_POST",
           occurrence: 1,
           diaryType: null,
           diaryDay: null,
