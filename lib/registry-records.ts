@@ -9,8 +9,46 @@ import {
   type SessionInput,
   type parseEpisode,
 } from "./registry";
+import type { EnrolmentInput } from "./studies/enrolment";
+import { coreAdherence, PELVIS_ROP } from "./studies/pelvis-rop";
+import {
+  createEnrolment,
+  requireInvestigator,
+  startStudyTreatment,
+} from "./studies/records";
+import { civilDate, localDateTimeToInstant } from "./studies/time";
 
 type EpisodeInput = ReturnType<typeof parseEpisode>;
+
+const ROUTINE_LINK_DAYS = 45;
+
+export function linkLifetimeDays(isStudy: boolean) {
+  return isStudy ? PELVIS_ROP.linkLifetimeDays : ROUTINE_LINK_DAYS;
+}
+
+// Writes to an enrolled episode stop once the study is locked or the
+// participant has withdrawn. After withdrawal, adverse-event follow-up and
+// traced corrections of data already collected remain possible.
+export async function assertStudyWritable(
+  tx: Prisma.TransactionClient,
+  episodeId: string,
+  options: { adverseEvent?: boolean; correction?: boolean } = {},
+) {
+  const enrolment = await tx.studyEnrolment.findUnique({
+    where: { episodeId },
+    include: { study: { select: { status: true } } },
+  });
+  if (!enrolment) return null;
+  if (enrolment.study.status === "LOCKED")
+    throw new RegistryValidationError(
+      "L’étude est verrouillée : les données de cet épisode ne peuvent plus être modifiées.",
+    );
+  if (enrolment.status === "WITHDRAWN" && !options.adverseEvent && !options.correction)
+    throw new RegistryValidationError(
+      "Le patient s’est retiré de l’étude : seul le suivi d’un événement indésirable reste possible.",
+    );
+  return enrolment;
+}
 
 async function requireWriter(
   tx: Prisma.TransactionClient,
@@ -29,10 +67,41 @@ async function requireWriter(
   }
 }
 
+// Codage d'étude résolu contre le catalogue des territoires actif.
+interface StudyCoding {
+  catalogVersionId: string;
+  territories: Map<string, { id: string; site: string; label: string }>;
+}
+
+async function studyCoding(
+  tx: Prisma.TransactionClient,
+  input: SessionInput,
+): Promise<StudyCoding> {
+  const catalog = await tx.territoryCatalogVersion.findFirst({
+    where: { status: "ACTIVE" },
+    include: { territories: true },
+  });
+  if (!catalog)
+    throw new RegistryValidationError(
+      "Aucun catalogue des territoires n’est actif : l’équipe de recherche doit en activer un avant les séances d’étude.",
+    );
+  const territories = new Map(catalog.territories.map((t) => [t.code, t]));
+  input.zones.forEach((zone, i) => {
+    if (!zone.territoryCode || !territories.has(zone.territoryCode))
+      throw new RegistryValidationError(
+        `Zone ${i + 1} : territoire absent du catalogue ${catalog.version}.`,
+      );
+  });
+  if (!input.fidelity)
+    throw new RegistryValidationError("Check-list de fidélité : réponses manquantes.");
+  return { catalogVersionId: catalog.id, territories };
+}
+
 async function sessionData(
   tx: Prisma.TransactionClient,
   practitionerId: string,
   input: SessionInput,
+  coding: StudyCoding | null = null,
 ) {
   const [profile, certification] = await Promise.all([
     tx.practitionerProfileVersion.findFirst({
@@ -56,7 +125,8 @@ async function sessionData(
     throw new RegistryValidationError(
       "Complétez d’abord votre profil professionnel avec une date d’effet au plus tard à la date de cette séance (Mon compte).",
     );
-  const { zones, ...fields } = input;
+  const { zones, baselineMissingAck: _ack, fidelity, ...fields } = input;
+  void _ack;
   if (
     zones.reduce((sum, zone) => sum + (zone.durationSeconds ?? 0), 0) >
     input.durationMinutes * 60
@@ -82,22 +152,52 @@ async function sessionData(
   };
   return {
     ...fields,
+    ...(coding && fidelity
+      ? {
+          catalogVersionId: coding.catalogVersionId,
+          fidelityVersion: PELVIS_ROP.fidelityVersion,
+          fidelity,
+          coreAdherence: coreAdherence(fidelity),
+        }
+      : {}),
     practitionerId,
     practitionerProfileVersionId: profile.id,
     certificationEventId: certification?.id ?? null,
     practitionerSnapshot,
-    zones: { create: zones.map((zone, i) => ({ ...zone, sequence: i + 1 })) },
+    zones: {
+      create: zones.map(({ territoryCode, ...zone }, i) => {
+        // Le site et le libellé d'une zone codée suivent le catalogue.
+        const territory = territoryCode ? coding?.territories.get(territoryCode) : undefined;
+        return {
+          ...zone,
+          ...(territory
+            ? { territoryId: territory.id, site: territory.site, zoneLabel: territory.label }
+            : {}),
+          sequence: i + 1,
+        };
+      }),
+    },
   };
 }
 
 export async function createCareEpisode(
   practitionerId: string,
   input: EpisodeInput,
+  enrolment: EnrolmentInput | null = null,
 ) {
   const token = generateToken();
   const now = new Date();
   const episode = await prisma.$transaction(async (tx) => {
     await requireWriter(tx, practitionerId);
+    const study = enrolment
+      ? await requireInvestigator(tx, practitionerId)
+      : null;
+    if (!enrolment && !input.session)
+      throw new RegistryValidationError("Séance : valeur manquante ou invalide.");
+    if (enrolment && input.session)
+      throw new RegistryValidationError(
+        "Un épisode d’étude est créé avant la première séance : elle sera saisie après le questionnaire initial.",
+      );
     const patient = input.patientId
       ? await tx.patient.findFirst({
           where: { id: input.patientId, practitionerId },
@@ -128,12 +228,24 @@ export async function createCareEpisode(
         patientId: patient.id,
         practitionerId,
         tokenHash: hashToken(token),
-        startedAt: session.performedAt,
+        startedAt: session?.performedAt ?? civilDate(now),
         contextConsentConfirmedAt: now,
-        linkExpiresAt: new Date(now.getTime() + 45 * 86400000),
-        formTasks: {
-          create: { kind: "T0", dueAt: now, openFrom: now, status: "OPEN" },
-        },
+        linkExpiresAt: new Date(
+          now.getTime() + linkLifetimeDays(Boolean(enrolment)) * 86400000,
+        ),
+        // Study episodes get the protocol schedule from createEnrolment.
+        ...(enrolment
+          ? {}
+          : {
+              formTasks: {
+                create: {
+                  kind: "T0" as const,
+                  dueAt: now,
+                  openFrom: now,
+                  status: "OPEN" as const,
+                },
+              },
+            }),
         ...(contactEmail
           ? {
               contact: {
@@ -143,12 +255,23 @@ export async function createCareEpisode(
           : {}),
       },
     });
-    await tx.treatmentSession.create({
-      data: {
-        ...(await sessionData(tx, practitionerId, session)),
+    if (session)
+      await tx.treatmentSession.create({
+        data: {
+          ...(await sessionData(tx, practitionerId, session)),
+          episodeId: created.id,
+        },
+      });
+    if (enrolment && study)
+      await createEnrolment(tx, {
+        studyId: study.id,
         episodeId: created.id,
-      },
-    });
+        practitionerId,
+        input: enrolment,
+        ageBand: input.ageBand,
+        sex: input.sex,
+        now,
+      });
     await tx.auditLog.create({
       data: {
         userId: practitionerId,
@@ -182,10 +305,38 @@ export async function recordTreatmentSession(
       throw new RegistryValidationError(
         "La séance ne peut pas précéder le début de cet épisode.",
       );
+    const enrolment = await assertStudyWritable(tx, episodeId);
+    if (enrolment && !input.startTime)
+      throw new RegistryValidationError(
+        "Heure de début de séance : valeur manquante ou invalide.",
+      );
+    const coding = enrolment ? await studyCoding(tx, input) : null;
     // A supplied index with a database unique constraint prevents duplicate submissions.
     const session = await tx.treatmentSession.create({
-      data: { ...(await sessionData(tx, practitionerId, input)), episodeId },
+      data: { ...(await sessionData(tx, practitionerId, input, coding)), episodeId },
     });
+    if (enrolment && session.coreAdherence !== null && session.coreAdherence < 1)
+      await tx.protocolDeviation.create({
+        data: {
+          enrolmentId: enrolment.id,
+          code: "FIDELITY_CORE_INCOMPLETE",
+          sessionId: session.id,
+          detail: `séance ${session.sessionIndex}`,
+        },
+      });
+    if (enrolment && !enrolment.firstSessionOn) {
+      const day = input.performedAt.toISOString().slice(0, 10);
+      await startStudyTreatment(tx, {
+        episodeId,
+        sessionId: session.id,
+        performedAt: input.performedAt,
+        sessionStart: input.startTime
+          ? localDateTimeToInstant(day, input.startTime)
+          : null,
+        baselineMissingAcknowledged: input.baselineMissingAck,
+        now: new Date(),
+      });
+    }
     await tx.auditLog.create({
       data: {
         userId: practitionerId,

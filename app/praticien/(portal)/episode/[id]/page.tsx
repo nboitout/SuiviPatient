@@ -3,8 +3,28 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requirePractitioner } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { INDICATION_LABELS, FORM_KIND_LABELS } from "@/lib/episodes";
-import { FORMS } from "@/lib/questionnaires";
+import { INDICATION_LABELS, taskLabel } from "@/lib/episodes";
+import { FORMS, type FieldDef, type FormDef } from "@/lib/questionnaires";
+import { resolveTaskForm } from "@/lib/studies/forms";
+import {
+  AE_OUTCOME,
+  AE_RELATEDNESS,
+  AE_SEVERITY,
+} from "@/lib/adverse-event-labels";
+import {
+  DATA_RETENTION,
+  DEVIATION_LABELS,
+  ENROLMENT_STATUS_LABELS,
+  PHYSICIAN_CONFIRMATIONS,
+  STUDY_INDICATION_LABELS,
+  WITHDRAWAL_REASONS,
+} from "@/lib/studies/pelvis-rop";
+import {
+  CORRECTABLE,
+  CORRECTION_KINDS,
+  displayValue,
+  fieldLabel,
+} from "@/lib/correction-fields";
 import {
   ALERT_TYPE_LABELS,
   SEVERITY_LABELS,
@@ -15,6 +35,7 @@ import AlertActions from "@/components/AlertActions";
 import RegenerateLink from "@/components/RegenerateLink";
 import TreatmentSessionHistory from "@/components/TreatmentSessionHistory";
 import LinkEpisodePatientForm from "@/components/LinkEpisodePatientForm";
+import StudyWithdrawalForm from "@/components/StudyWithdrawalForm";
 import { DURATIONS, MEDICAL_ASSESSMENTS } from "@/lib/registry";
 
 // Fiche épisode (PRA-08, PRA-10) : chronologie, courbes d'évolution,
@@ -38,7 +59,21 @@ export default async function EpisodePage({
         include: { zones: { orderBy: { sequence: "asc" } } },
       },
       formTasks: { orderBy: { dueAt: "asc" } },
-      responses: { orderBy: { submittedAt: "asc" } },
+      responses: {
+        orderBy: { submittedAt: "asc" },
+        include: { scores: { orderBy: [{ instrumentCode: "asc" }, { scale: "asc" }] } },
+      },
+      enrolment: {
+        include: {
+          study: { select: { status: true } },
+          deviations: { orderBy: { detectedAt: "asc" } },
+        },
+      },
+      adverseEvents: { orderBy: { onsetDate: "asc" } },
+      dataCorrections: {
+        orderBy: { createdAt: "desc" },
+        include: { user: { select: { fullName: true } } },
+      },
       alerts: { orderBy: { createdAt: "desc" } },
       contact: true,
       consents: { orderBy: { grantedAt: "asc" } },
@@ -69,11 +104,38 @@ export default async function EpisodePage({
     orderBy: { createdAt: "desc" },
   });
 
-  const responses = episode.responses.map((r) => ({
-    kind: r.kind,
-    submittedAt: r.submittedAt,
-    answers: JSON.parse(r.answers) as Record<string, unknown>,
-  }));
+  const enrolment = episode.enrolment;
+  const writable =
+    episode.status !== "REVOKED" &&
+    !(enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"));
+  // Corrections tracées : étude non verrouillée, y compris après un retrait.
+  const correctable = Boolean(enrolment && enrolment.study.status !== "LOCKED");
+  const correctionBase = correctable ? `/praticien/episode/${id}/corriger` : undefined;
+  const taskById = new Map(episode.formTasks.map((t) => [t.id, t]));
+  // Affichage seulement : les libellés provisoires restent lisibles.
+  function formFor(kind: string, formTaskId: string | null): FormDef | null {
+    const task = formTaskId ? taskById.get(formTaskId) : undefined;
+    if (!task) return FORMS[kind] ?? null;
+    try {
+      return resolveTaskForm(task, enrolment?.studyIndication ?? null, {
+        allowPendingText: true,
+      });
+    } catch {
+      return null;
+    }
+  }
+  const responses = episode.responses.map((r) => {
+    const task = r.formTaskId ? taskById.get(r.formTaskId) : undefined;
+    return {
+      id: r.id,
+      kind: r.kind,
+      title: task ? taskLabel(task) : taskLabel({ kind: r.kind }),
+      submittedAt: r.submittedAt,
+      form: formFor(r.kind, r.formTaskId),
+      scores: r.scores,
+      answers: JSON.parse(r.answers) as Record<string, unknown>,
+    };
+  });
 
   const scaleKeys = [
     { key: "symptom_intensity", label: "Symptôme principal", invert: false },
@@ -113,9 +175,7 @@ export default async function EpisodePage({
     beaucoup_pire: "Beaucoup moins bien",
   };
 
-  function formatAnswer(kind: string, fieldId: string, value: unknown): string {
-    const form = FORMS[kind];
-    const field = form?.fields.find((f) => f.id === fieldId);
+  function formatAnswer(field: FieldDef | undefined, value: unknown): string {
     if (value === null || value === undefined || value === "") return "—";
     if (Array.isArray(value)) {
       return value
@@ -124,7 +184,10 @@ export default async function EpisodePage({
         )
         .join(", ");
     }
-    if (typeof value === "number") return `${value}/10`;
+    if (typeof value === "number")
+      return field?.type === "numeric"
+        ? `${value}${field.unit ? ` ${field.unit}` : ""}`
+        : `${value}/10`;
     const s = String(value);
     return (
       field?.options?.find((o) => o.value === s)?.label ??
@@ -163,6 +226,201 @@ export default async function EpisodePage({
           Patient {episode.patient.code} — voir tout l’historique
         </Link>
       </p>
+      {enrolment ? (
+        <div className="card">
+          <h2>Étude PELVIS-ROP</h2>
+          <dl className="record-meta">
+            <div>
+              <dt>Identifiant d’étude</dt>
+              <dd>
+                <strong>{enrolment.subjectRef}</strong>
+              </dd>
+            </div>
+            <div>
+              <dt>Indication</dt>
+              <dd>
+                {STUDY_INDICATION_LABELS[enrolment.studyIndication] ??
+                  enrolment.studyIndication}
+              </dd>
+            </div>
+            <div>
+              <dt>Statut</dt>
+              <dd>
+                {ENROLMENT_STATUS_LABELS[enrolment.status] ?? enrolment.status}
+                {enrolment.status === "WITHDRAWN" && enrolment.withdrawnAt ? (
+                  <>
+                    {" "}
+                    le{" "}
+                    {enrolment.withdrawnAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                    {enrolment.withdrawalReason
+                      ? ` · ${WITHDRAWAL_REASONS[enrolment.withdrawalReason as keyof typeof WITHDRAWAL_REASONS] ?? enrolment.withdrawalReason}`
+                      : ""}
+                    {enrolment.dataRetention === "ERASE" ? (
+                      <span className="muted"> · {DATA_RETENTION.ERASE}</span>
+                    ) : null}
+                  </>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>Confirmation médicale</dt>
+              <dd>
+                {PHYSICIAN_CONFIRMATIONS[
+                  enrolment.physicianConfirmation as keyof typeof PHYSICIAN_CONFIRMATIONS
+                ] ?? enrolment.physicianConfirmation}
+                {enrolment.physicianConfirmedOn
+                  ? ` (${enrolment.physicianConfirmedOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })})`
+                  : ""}
+                {correctionBase ? (
+                  <>
+                    {" "}
+                    <Link
+                      className="link-small"
+                      href={`${correctionBase}?objet=STUDY_ENROLMENT&ref=${enrolment.id}`}
+                    >
+                      Corriger
+                    </Link>
+                  </>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>Inclusion</dt>
+              <dd>{enrolment.enrolledAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}</dd>
+            </div>
+            <div>
+              <dt>Questionnaire initial</dt>
+              <dd>
+                {enrolment.baselineSubmittedAt
+                  ? `rempli le ${enrolment.baselineSubmittedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
+                  : "pas encore rempli"}
+              </dd>
+            </div>
+            <div>
+              <dt>Première séance</dt>
+              <dd>
+                {enrolment.firstSessionOn
+                  ? enrolment.firstSessionOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })
+                  : "à enregistrer après le questionnaire initial"}
+              </dd>
+            </div>
+          </dl>
+          <h3>Événements indésirables ({episode.adverseEvents.length})</h3>
+          {episode.adverseEvents.length > 0 ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Début</th>
+                    <th>Description</th>
+                    <th>Intensité</th>
+                    <th>Lien</th>
+                    <th>Évolution</th>
+                    {correctionBase ? <th></th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {episode.adverseEvents.map((ae) => (
+                    <tr key={ae.id}>
+                      <td>
+                        {ae.onsetDate.toLocaleDateString("fr-FR", { timeZone: "UTC" })}
+                        {ae.serious ? (
+                          <span className="badge badge-high" style={{ marginLeft: 6 }}>
+                            Grave
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{ae.description}</td>
+                      <td>{AE_SEVERITY[ae.severity].split(" :")[0]}</td>
+                      <td>{AE_RELATEDNESS[ae.relatedness]}</td>
+                      <td>
+                        {AE_OUTCOME[ae.outcome]}
+                        {ae.resolvedOn
+                          ? ` le ${ae.resolvedOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })}`
+                          : ""}
+                      </td>
+                      {correctionBase ? (
+                        <td>
+                          <Link
+                            className="link-small"
+                            href={`${correctionBase}?objet=ADVERSE_EVENT&ref=${ae.id}`}
+                          >
+                            Mettre à jour
+                          </Link>
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {enrolment.study.status !== "LOCKED" ? (
+            <p>
+              <Link className="btn btn-secondary" href={`/praticien/episode/${id}/evenement`}>
+                Déclarer un événement indésirable
+              </Link>
+            </p>
+          ) : null}
+          {episode.dataCorrections.length > 0 ? (
+            <details>
+              <summary>Historique des corrections ({episode.dataCorrections.length})</summary>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Donnée</th>
+                      <th>Avant</th>
+                      <th>Après</th>
+                      <th>Nature et motif</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {episode.dataCorrections.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          {c.createdAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                          <br />
+                          <span className="muted">{c.user.fullName}</span>
+                        </td>
+                        <td>
+                          {CORRECTABLE[c.objectType as keyof typeof CORRECTABLE]?.label ?? c.objectType}{" "}
+                          · {fieldLabel(c.objectType, c.field)}
+                        </td>
+                        <td>{displayValue(c.objectType, c.field, c.oldValue)}</td>
+                        <td>{displayValue(c.objectType, c.field, c.newValue)}</td>
+                        <td>
+                          {CORRECTION_KINDS[c.kind as keyof typeof CORRECTION_KINDS] ?? c.kind}
+                          <br />
+                          <span className="muted">{c.reason}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          ) : null}
+          {enrolment.status === "ENROLLED" && enrolment.study.status !== "LOCKED" ? (
+            <StudyWithdrawalForm episodeId={id} />
+          ) : null}
+          {enrolment.deviations.length > 0 ? (
+            <>
+              <h3>Écarts au protocole consignés</h3>
+              <ul>
+                {enrolment.deviations.map((d) => (
+                  <li key={d.id}>
+                    {DEVIATION_LABELS[d.code] ?? d.code}
+                    {d.detail ? ` (${d.detail})` : ""} —{" "}
+                    {d.detectedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       <div className="card">
         <h2>Contexte initial consigné par le praticien</h2>
         <p className="muted">
@@ -213,13 +471,16 @@ export default async function EpisodePage({
       </div>
       <div className="action-row">
         <h2>Séances de cet épisode ({episode.treatmentSessions.length})</h2>
-        {episode.status !== "REVOKED" ? (
+        {writable ? (
           <Link className="btn" href={`/praticien/episode/${id}/seance`}>
             Ajouter une séance
           </Link>
         ) : null}
       </div>
-      <TreatmentSessionHistory sessions={episode.treatmentSessions} />
+      <TreatmentSessionHistory
+        sessions={episode.treatmentSessions}
+        correctionBase={correctionBase}
+      />
 
       <div className="card">
         <h2>Chronologie du suivi</h2>
@@ -235,13 +496,26 @@ export default async function EpisodePage({
             <tbody>
               {episode.formTasks.map((t) => (
                 <tr key={t.id}>
-                  <td>{FORM_KIND_LABELS[t.kind]}</td>
-                  <td>{t.dueAt.toLocaleDateString("fr-FR")}</td>
+                  <td>{taskLabel(t)}</td>
+                  <td>
+                    {t.dueAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
+                    {t.closesAt ? (
+                      <span className="muted">
+                        {" "}
+                        (jusqu’au{" "}
+                        {t.closesAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })})
+                      </span>
+                    ) : null}
+                  </td>
                   <td>
                     {t.status === "COMPLETED" ? (
                       <span className="badge badge-ok">Complété</span>
                     ) : t.status === "OPEN" ? (
                       <span className="badge badge-primary">Ouvert</span>
+                    ) : t.status === "EXPIRED" ? (
+                      <span className="badge badge-medium">Non rempli</span>
+                    ) : t.status === "CANCELLED" ? (
+                      <span className="badge badge-neutral">Annulé</span>
                     ) : (
                       <span className="badge badge-neutral">Planifié</span>
                     )}
@@ -313,32 +587,72 @@ export default async function EpisodePage({
       )}
 
       {responses.map((r) => {
-        const form = FORMS[r.kind];
+        const form = r.form;
         if (!form) return null;
+        const answerTable = (
+          <div className="table-wrap">
+            <table>
+              <tbody>
+                {form.fields
+                  .filter((f) => r.answers[f.id] !== undefined)
+                  .map((f) => (
+                    <tr key={f.id}>
+                      <td style={{ width: "55%" }}>
+                        {f.section ? <span className="muted">{f.section} · </span> : null}
+                        {f.label}
+                      </td>
+                      <td>
+                        <strong>{formatAnswer(f, r.answers[f.id])}</strong>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        );
         return (
-          <div className="card" key={r.kind}>
+          <div className="card" key={r.id}>
             <h2>
-              {FORM_KIND_LABELS[r.kind]} — répondu le{" "}
-              {r.submittedAt.toLocaleDateString("fr-FR")}
+              {r.title} — répondu le{" "}
+              {r.submittedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
             </h2>
-            <div className="table-wrap">
-              <table>
-                <tbody>
-                  {form.fields
-                    .filter((f) => r.answers[f.id] !== undefined)
-                    .map((f) => (
-                      <tr key={f.id}>
-                        <td style={{ width: "55%" }}>{f.label}</td>
-                        <td>
-                          <strong>
-                            {formatAnswer(r.kind, f.id, r.answers[f.id])}
-                          </strong>
-                        </td>
+            {r.scores.length > 0 ? (
+              <>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Instrument</th>
+                        <th>Score</th>
+                        <th>Valeur</th>
                       </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody>
+                      {r.scores.map((s) => (
+                        <tr key={s.id}>
+                          <td>{s.instrumentCode}</td>
+                          <td>{s.scale}</td>
+                          <td>
+                            {s.value === null
+                              ? "non calculable"
+                              : Math.round(s.value * 10) / 10}
+                            {s.missingItems > 0 ? (
+                              <span className="muted"> ({s.missingItems} item(s) manquant(s))</span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <details>
+                  <summary>Réponses détaillées</summary>
+                  {answerTable}
+                </details>
+              </>
+            ) : (
+              answerTable
+            )}
           </div>
         );
       })}

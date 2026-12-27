@@ -5,13 +5,14 @@ conforme aux spécifications fonctionnelles V1.0 (registre observationnel : suiv
 l'évolution ressentie, de la tolérance et des signaux de sécurité — **pas un outil de
 diagnostic**).
 
-## Les trois espaces
+## Les espaces
 
 | Espace | URL | Description |
 |---|---|---|
 | **Patient** | `/s/[jeton]` | Sans installation ni compte : note d'information, consentement granulaire, questionnaires T0 / J2 / J21, messages de sécurité. Opt-out des rappels sur `/s/[jeton]/stop`. |
 | **Praticien** | `/praticien` | Connexion, tableau de bord, création de suivi avec lien sécurisé + QR code, fiche épisode avec courbes d'évolution, boîte d'alertes avec workflow de qualification. |
-| **Institut** | `/admin` | Gestion des praticiens, observatoire réseau agrégé (cellules < 5 masquées), export CSV agrégé journalisé, journal d'audit. |
+| **Institut** | `/admin` | Gestion des praticiens, observatoire réseau agrégé (cellules < 5 masquées), export CSV agrégé journalisé, journal d'audit, pilotage de l'étude PELVIS-ROP. |
+| **Données de recherche** | `/donnees` | Rôle gestionnaire de données : export pseudonymisé de l'étude (tables, manifeste, dictionnaire). Connexion par `/admin/login`. |
 
 ## Démarrage rapide
 
@@ -30,7 +31,8 @@ npm run dev
 Comptes de démonstration (seed) :
 
 - **Admin** : `admin@rop-institut.fr` / `demo1234`
-- **Praticien** : `praticien@exemple.fr` / `demo1234`
+- **Praticien** : `praticien@exemple.fr` / `demo1234` (investigateur de l’étude PELVIS-ROP)
+- **Gestionnaire de données** : `donnees@rop-institut.fr` / `demo1234`
 
 Parcours de démo : connectez-vous comme praticien → « Créer un suivi » → ouvrez le lien
 généré dans un onglet privé (vue patient, idéalement en mode mobile) → répondez au T0 →
@@ -115,23 +117,30 @@ parcours réels et ne modifient pas les droits d’accès.
    **Frankfurt (eu-central-1)** ou Paris — la variable `DATABASE_URL` est ajoutée
    automatiquement au projet.
 3. Ajouter la variable d'environnement `APP_BASE_URL` = l'URL publique du projet
-   (ex. `https://suivipatient.vercel.app`) — elle sert à générer les liens patients.
-4. Déployer, puis initialiser la base depuis votre machine :
+   (ex. `https://suivipatient.vercel.app`) — elle sert à générer les liens patients —
+   et `CRON_SECRET` (au moins 16 caractères aléatoires) pour les tâches planifiées.
+4. Déployer en production : la construction applique les migrations
+   (`scripts/migrate-production.mjs`, production uniquement ; les prévisualisations ne
+   modifient jamais le schéma). Puis créer le compte admin depuis votre machine :
 
    ```bash
-   DATABASE_URL="<url de la base Neon>" npm run db:migrate
    DATABASE_URL="<url>" npm run create-admin -- admin@institut.fr "Institut ROP" "MotDePasseFort"
    ```
 
-   (`npm run db:seed` charge les données de démonstration — à réserver à un
-   environnement de test, pas à la production.)
+   (`npm run db:seed` charge les données de démonstration, avec un mot de passe
+   public : jamais sur la production.)
 5. Se connecter sur `/praticien/login` avec le compte admin et créer les comptes
    praticiens depuis `/admin/praticiens`.
 
+Procédure complète (variables, comptes, catalogue, planification, dépannage) :
+[docs/deploiement-vercel.md](docs/deploiement-vercel.md). Ce déploiement est un
+prototype : aucune donnée de santé réelle tant que l'hébergement n'est pas certifié HDS.
+
 ## Reste à faire avant le pilote (hors périmètre de ce dépôt)
 
-- Envoi réel des rappels e-mail/SMS : les tâches sont créées en base (`ReminderTask`),
-  il manque le dispatcher vers un prestataire conforme (Brevo, etc.) + cron.
+- Envoi réel des rappels : transports Resend et Brevo prêts (`NOTIFY_TRANSPORT`) et
+  planification quotidienne en place ; faire valider le prestataire et signer le contrat
+  de sous-traitance avant tout envoi à de vrais patients. SMS non pris en charge.
 - Validation juridique : mentions, texte de consentement, DPIA, contrat de sous-traitance,
   politique de rétention.
 - MFA admin, politique de mot de passe renforcée, rate limiting.
@@ -150,6 +159,40 @@ parcours réels et ne modifient pas les droits d’accès.
 Chaque séance conserve le profil applicable à sa date. Une modification ultérieure du profil ne modifie pas les séances enregistrées. Les coordonnées et les consentements restent rattachés à l’épisode.
 
 **Base existante :** lire [la procédure de migration](docs/registre-longitudinal.md) avant déploiement. Ne pas utiliser `db:push` pour cette mise à niveau : la migration SQL conserve les anciennes séances et leurs liens patients.
+
+## Étude PELVIS-ROP (registre prospectif)
+
+Couche d’étude ajoutée au suivi de routine, qui reste inchangé. Le protocole est
+décrit dans [docs/protocole-pelvis-rop.md](docs/protocole-pelvis-rop.md) ; les
+valeurs encore à arbitrer sont listées dans `/admin/etudes`.
+
+- **Investigateurs** : déclarés dans `/admin/etudes`, ils acceptent le protocole dans
+  `/praticien/etude`, tiennent le journal de pré-inclusion et incluent un patient depuis
+  « Créer un suivi » (éligibilité, confirmation médicale, information du patient).
+- **Patient** : accord de participation en ligne, questionnaires validés et carnets selon
+  le calendrier du protocole. Les instruments sous licence restent bloqués en production
+  tant que leur texte officiel n’est pas saisi et vérifié.
+- **Séances** : codées avec le catalogue des territoires actif
+  (`npm run db:seed-catalogue`, puis activation dans `/admin/etudes/territoires`) et la
+  check-list de fidélité. Le degré du gradient est dérivé du catalogue, jamais saisi.
+- **Sécurité** : qualification des événements indésirables depuis la fiche épisode ou
+  une alerte ; un événement grave prévient `VIGILANCE_EMAIL` et reste signalé dans
+  l’administration jusqu’à sa prise en compte.
+- **Intégrité** : corrections tracées champ par champ (ancienne valeur, motif, auteur),
+  retrait avec motif et devenir des données, verrouillage de l’étude avec empreinte
+  SHA-256 de l’export.
+- **Tâches planifiées** : `POST /api/jobs/tick` avec `Authorization: Bearer <secret>`
+  (`JOBS_SECRET` ou `CRON_SECRET`), au moins une fois par jour (ouverture et expiration
+  des questionnaires, rappels, clôture des suivis à J180). Sur Vercel, la planification
+  `jobs-tick` de `vercel.json` l’appelle chaque jour à 8 h (heure de Paris) ; ailleurs,
+  tout planificateur peut appeler la route.
+- **Export de recherche** : réservé au rôle gestionnaire de données
+  (`npm run create-data-manager -- email "Nom" "MotDePasse"`), depuis `/donnees`. Archive
+  ZIP de tables CSV longues, `manifest.csv` (versions, effectifs, SHA-256) et
+  `dictionary.csv`. Sujets sans accord actif ou opposés à l’utilisation de leurs données
+  exclus ; aucun texte libre ; dates en jours d’étude.
+- **Validation** : [plan de validation](docs/validation/plan-de-validation.md) et
+  [journal des exécutions](docs/validation/journal-des-executions.md).
 
 ### Démonstration locale sans Docker
 

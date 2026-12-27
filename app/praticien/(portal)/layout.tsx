@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
+import { homePath } from "@/lib/roles";
 import { acceptProtocolAction } from "@/app/praticien/actions";
 import WorkspaceShell from "@/components/WorkspaceShell";
+import { investigationFor } from "@/lib/studies/records";
 
 export default async function PortalLayout({
   children,
@@ -10,7 +12,8 @@ export default async function PortalLayout({
 }) {
   const user = await currentUser();
   if (!user) redirect("/praticien/login");
-  if (user.role === "ADMIN") redirect("/admin");
+  if (user.role !== "PRACTITIONER") redirect(homePath(user.role));
+  const investigation = await investigationFor(user.id);
 
   const statusLabels: Record<string, string> = {
     PENDING: "En attente de validation",
@@ -20,7 +23,11 @@ export default async function PortalLayout({
   };
 
   return (
-    <WorkspaceShell mode="practitioner" fullName={user.fullName}>
+    <WorkspaceShell
+      mode="practitioner"
+      fullName={user.fullName}
+      showStudy={Boolean(investigation?.active)}
+    >
         {user.certificationStatus !== "ACTIVE" && (
           <div className="notice notice-warning" role="alert">
             Statut de votre compte :{" "}

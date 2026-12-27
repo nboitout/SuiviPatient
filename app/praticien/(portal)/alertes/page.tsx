@@ -23,8 +23,10 @@ function fetchAlerts(practitionerId: string) {
           id: true,
           mainIndication: true,
           patient: { select: { code: true } },
+          enrolment: { select: { id: true } },
         },
       },
+      adverseEvent: { select: { id: true } },
     },
   });
 }
@@ -62,11 +64,23 @@ function AlertTable({
               <td>{a.detail}</td>
               <td>
                 <Link href={`/praticien/episode/${a.episode.id}`}>
-                  {INDICATION_LABELS[a.episode.mainIndication]} · s
+                  {INDICATION_LABELS[a.episode.mainIndication]} ·{" "}
                   {a.episode.patient.code}
                 </Link>
               </td>
               <td>
+                {/* Un questionnaire manqué n’est pas un événement de santé. */}
+                {a.episode.enrolment && !a.adverseEvent && a.type !== "INCOMPLETE_STUDY_TIMEPOINT" ? (
+                  <p style={{ margin: "0 0 6px" }}>
+                    <Link href={`/praticien/episode/${a.episode.id}/evenement?alerte=${a.id}`}>
+                      Qualifier en événement indésirable
+                    </Link>
+                  </p>
+                ) : a.adverseEvent ? (
+                  <p className="muted" style={{ margin: "0 0 6px" }}>
+                    Qualifiée en événement indésirable
+                  </p>
+                ) : null}
                 {actionable ? (
                   <AlertActions alertId={a.id} current={a.status} />
                 ) : (

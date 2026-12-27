@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import {
   SITES,
@@ -7,6 +8,7 @@ import {
   CERTIFICATION_LABELS,
   trainingsAtDate,
 } from "@/lib/registry";
+import { FORCE_BANDS, PROTOCOL_LEVELS, ZONE_ROLES } from "@/lib/studies/pelvis-rop";
 
 type Session = Prisma.TreatmentSessionGetPayload<{ include: { zones: true } }>;
 function label(labels: Record<string, string>, value: unknown) {
@@ -15,9 +17,18 @@ function label(labels: Record<string, string>, value: unknown) {
 
 export default function TreatmentSessionHistory({
   sessions,
+  correctionBase,
 }: {
   sessions: Session[];
+  // Épisodes d'étude modifiables : lien vers la correction tracée.
+  correctionBase?: string;
 }) {
+  const correct = (objet: string, ref: string) =>
+    correctionBase ? (
+      <Link className="link-small" href={`${correctionBase}?objet=${objet}&ref=${ref}`}>
+        Corriger
+      </Link>
+    ) : null;
   return sessions.map((session) => {
     const snapshot =
       session.practitionerSnapshot &&
@@ -30,7 +41,15 @@ export default function TreatmentSessionHistory({
         <h3>
           Séance {session.sessionIndex} ·{" "}
           {session.performedAt.toLocaleDateString("fr-FR", { timeZone: "UTC" })}
+          {session.startTime ? ` · ${session.startTime}` : ""}
         </h3>
+        {session.catalogVersionId ? (
+          <p className="muted">
+            Séance d’étude · fidélité aux éléments essentiels :{" "}
+            {session.coreAdherence == null ? "—" : `${Math.round(session.coreAdherence * 100)} %`}
+            {correctionBase ? <> · {correct("TREATMENT_SESSION", session.id)}</> : null}
+          </p>
+        ) : null}
         {session.legacyImported ? (
           <p className="notice notice-info">
             Séance issue de l’ancien suivi. Les détails du geste et les
@@ -75,6 +94,18 @@ export default function TreatmentSessionHistory({
                       <span className="muted">
                         {label(SITES, zone.site)} · {label(SIDES, zone.side)}
                       </span>
+                      {zone.protocolLevel ? (
+                        <>
+                          <br />
+                          <span className="muted">
+                            {label(PROTOCOL_LEVELS, zone.protocolLevel).split(" ·")[0]} ·{" "}
+                            {label(ZONE_ROLES, zone.zoneRole)} ·{" "}
+                            {label(FORCE_BANDS, zone.forceBand).split(" (")[0]}
+                            {zone.forceNewtons != null ? ` (${zone.forceNewtons} N)` : ""}
+                          </span>{" "}
+                          {correct("SESSION_ZONE", zone.id)}
+                        </>
+                      ) : null}
                     </td>
                     <td>{zone.technique}</td>
                     <td>

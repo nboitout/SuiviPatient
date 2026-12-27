@@ -2,6 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { PELVIS_ROP } from "../lib/studies/pelvis-rop";
 
 // Run against a built app connected to the same disposable, local UI database.
 // Never sends fixture credentials to a remote application or touches production.
@@ -13,10 +14,20 @@ assert.match(database.searchParams.get("schema") ?? "", /^rop_(ui|access)_\w+$/,
 const db = new PrismaClient({ datasources: { db: { url: database.toString() } } });
 const fixtureId = randomUUID();
 const users: string[] = [];
-let adminCookie = "", practitionerCookie = "", expiredCookie = "";
-const adminPaths = ["/admin", "/admin/praticiens", "/admin/observatoire", "/admin/audit", "/admin/compte"];
+let adminCookie = "", practitionerCookie = "", expiredCookie = "", dataCookie = "";
+let createdStudyId: string | null = null;
+const adminPaths = [
+  "/admin",
+  "/admin/praticiens",
+  "/admin/observatoire",
+  "/admin/audit",
+  "/admin/compte",
+  "/admin/etudes",
+  "/admin/etudes/territoires",
+  "/admin/etudes/vigilance",
+];
 
-async function createSession(role: "ADMIN" | "PRACTITIONER", expired = false) {
+async function createSession(role: "ADMIN" | "PRACTITIONER" | "DATA_MANAGER", expired = false) {
   const user = await db.user.create({ data: {
     email: `${role.toLowerCase()}-${expired}-${fixtureId}@fixture.invalid`,
     fullName: `Access fixture ${role}`, role, passwordHash: "unused-test-session-only",
@@ -34,10 +45,18 @@ before(async () => {
   adminCookie = await createSession("ADMIN");
   practitionerCookie = await createSession("PRACTITIONER");
   expiredCookie = await createSession("ADMIN", true);
+  dataCookie = await createSession("DATA_MANAGER");
+  // The study export needs the study row; an empty study exports headers only.
+  const study = await db.study.findUnique({ where: { code: PELVIS_ROP.code } });
+  if (!study)
+    createdStudyId = (await db.study.create({ data: {
+      code: PELVIS_ROP.code, title: PELVIS_ROP.title, protocolVersion: PELVIS_ROP.protocolVersion,
+    } })).id;
 });
 after(async () => {
   await db.auditLog.deleteMany({ where: { userId: { in: users } } });
   await db.user.deleteMany({ where: { id: { in: users } } });
+  if (createdStudyId) await db.study.delete({ where: { id: createdStudyId } });
   await db.$disconnect();
 });
 
@@ -88,4 +107,31 @@ test("public home and both sign-in pages remain accessible without a session", a
   }
   await assertRedirect("/admin/login", adminCookie, "/admin");
   await assertRedirect("/praticien/login", practitionerCookie, "/praticien");
+});
+
+test("only the data manager can download the pseudonymised study export", async () => {
+  for (const cookie of ["", practitionerCookie, adminCookie, expiredCookie])
+    assert.equal((await get("/api/admin/study-export", cookie)).status, 403);
+  const response = await get("/api/admin/study-export", dataCookie);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /application\/zip/);
+  assert.match(response.headers.get("content-disposition") ?? "", /pelvis-rop-export-\d{8}\.zip/);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  assert.equal(String.fromCharCode(bytes[0], bytes[1]), "PK");
+  assert.equal(await db.auditLog.count({ where: { action: "EXPORT_STUDY", userId: users.at(-1) } }), 1);
+});
+
+test("the research data space is reserved to data managers, who see no care data", async () => {
+  const response = await get("/donnees", dataCookie);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.ok(html.includes("Access fixture DATA_MANAGER"), "data space did not render the authenticated shell");
+  assert.ok(html.includes("dictionary.csv"));
+  await assertRedirect("/donnees", "", "/admin/login");
+  await assertRedirect("/donnees", practitionerCookie, "/praticien");
+  await assertRedirect("/donnees", adminCookie, "/admin");
+  for (const path of ["/admin", "/admin/etudes", "/admin/audit"]) await assertRedirect(path, dataCookie, "/donnees");
+  await assertRedirect("/praticien", dataCookie, "/donnees");
+  assert.equal((await get("/api/admin/export", dataCookie)).status, 403);
+  await assertRedirect("/admin/login", dataCookie, "/donnees");
 });

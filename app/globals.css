@@ -177,6 +177,17 @@ h2 em {
   background: var(--sage);
   color: var(--cream);
 }
+.link-small {
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.btn-danger {
+  background: var(--danger);
+  box-shadow: none;
+}
+.btn-danger:hover {
+  background: #7d2d23;
+}
 .btn-small {
   min-height: 36px;
   padding: 8px 14px;
@@ -530,6 +541,10 @@ th {
 summary { cursor: pointer; font-weight: 600; color: var(--sage-dark); }
 .patient-code { overflow-wrap: anywhere; }
 .timeline-entry { border-left: 3px solid var(--sage-pale); padding: 0 0 8px 20px; margin: 24px 0; }
+/* Study: yes/no eligibility rows. */
+.choice-row { border: 0; border-bottom: 1px solid var(--border); padding: 10px 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; min-width: 0; }
+.choice-row > legend { float: left; flex: 1 1 280px; padding: 0; margin-right: 12px; }
+.choice-inline { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 @media (max-width: 640px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .card { padding: 18px 16px; }
