@@ -28,6 +28,8 @@ export async function loginAction(
   const adminOnly = formData.get("mode") === "admin";
   // Espace administration : administrateurs et gestionnaires de données.
   const user = await login(email, password, adminOnly ? ["ADMIN", "DATA_MANAGER"] : undefined);
+  if (user === "BLOCKED")
+    return { error: "Trop de tentatives de connexion. Réessayez dans 15 minutes." };
   if (!user) return { error: "Identifiants incorrects." };
   redirect(homePath(user.role));
 }

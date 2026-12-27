@@ -193,8 +193,21 @@ export const FORM_T0: FormDef = {
 
 // ---------- D2 — 24-48h après la séance (6.4) ----------
 
+const D2_REACTIONS = [
+  "fatigue",
+  "courbatures",
+  "urines",
+  "transit",
+  "emotions",
+  "reves",
+  "repos",
+  "autre",
+];
+
 export const FORM_D2: FormDef = {
   kind: "D2",
+  // v1.1 : la durée de la réaction n'est demandée qu'en cas de réaction.
+  version: "v1.1",
   title: "Suivi à 48 h",
   intro:
     "Comment avez-vous réagi depuis votre séance ROP ? Ce questionnaire prend moins de 90 secondes.",
@@ -231,16 +244,14 @@ export const FORM_D2: FormDef = {
       required: false,
       minLabel: "Très légère",
       maxLabel: "Très intense",
-      showIf: {
-        field: "reactions",
-        values: ["fatigue", "courbatures", "urines", "transit", "emotions", "reves", "repos", "autre"],
-      },
+      showIf: { field: "reactions", values: D2_REACTIONS },
     },
     {
       id: "reaction_over_72h",
       type: "yesnoongoing",
       label: "Cette réaction a-t-elle duré plus de 72 h ?",
       required: true,
+      showIf: { field: "reactions", values: D2_REACTIONS },
     },
     {
       id: "medical_advice_needed",
@@ -381,6 +392,16 @@ export function isRecentCivilDate(v: unknown): v is string {
   const today = new Date().toISOString().slice(0, 10);
   const oldest = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
   return v <= today && v >= oldest;
+}
+
+// Réponses à conserver : champs du formulaire, visibles au vu des autres
+// réponses. Une réponse donnée puis masquée n'est ni enregistrée ni évaluée.
+export function keepVisibleAnswers(form: FormDef, answers: Answers): Answers {
+  const kept: Answers = {};
+  for (const field of form.fields)
+    if (Object.hasOwn(answers, field.id) && isFieldVisible(field, answers))
+      kept[field.id] = answers[field.id];
+  return kept;
 }
 
 // Validation serveur : champs requis visibles remplis, valeurs conformes.

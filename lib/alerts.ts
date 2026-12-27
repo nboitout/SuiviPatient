@@ -37,7 +37,27 @@ export function evaluateT0(answers: Answers): AlertCandidate[] {
   return alerts;
 }
 
-export function evaluateD2(answers: Answers): AlertCandidate[] {
+// Réaction de plus de 72 h : déclarée comme telle, ou encore en cours alors
+// que plus de 72 h se sont forcément écoulées. Les séances ne portent qu'une
+// date : au 4e jour civil, le délai est dépassé quelle que soit l'heure.
+export function reactionOver72h(answers: Answers, daysSinceSession: number | null): boolean {
+  const reactions = Array.isArray(answers.reactions) ? answers.reactions : [];
+  if (!reactions.some((r) => r !== "aucune")) return false;
+  if (answers.reaction_over_72h === "oui") return true;
+  return (
+    answers.reaction_over_72h === "en_cours" && daysSinceSession !== null && daysSinceSession >= 4
+  );
+}
+
+export interface EvaluationContext {
+  // Jours civils entre la dernière séance et la réponse ; null si inconnu.
+  daysSinceSession: number | null;
+}
+
+export function evaluateD2(
+  answers: Answers,
+  { daysSinceSession }: EvaluationContext = { daysSinceSession: null },
+): AlertCandidate[] {
   const alerts: AlertCandidate[] = [];
   if (answers.symptom_change === "beaucoup_pire") {
     alerts.push({
@@ -63,7 +83,7 @@ export function evaluateD2(answers: Answers): AlertCandidate[] {
       patientMessage: MSG_OVER_72H,
     });
   }
-  if (answers.reaction_over_72h === "oui" || answers.reaction_over_72h === "en_cours") {
+  if (reactionOver72h(answers, daysSinceSession)) {
     alerts.push({
       type: "REACTION_OVER_72H",
       severity: "MEDIUM",
@@ -110,7 +130,11 @@ export function evaluateStudyFollowUp(kind: string, answers: Answers): AlertCand
   ];
 }
 
-export function evaluate(kind: string, answers: Answers): AlertCandidate[] {
+export function evaluate(
+  kind: string,
+  answers: Answers,
+  context?: EvaluationContext,
+): AlertCandidate[] {
   switch (kind) {
     case "T0":
     case "STUDY_T0":
@@ -120,7 +144,7 @@ export function evaluate(kind: string, answers: Answers): AlertCandidate[] {
     case "STUDY_D180":
       return evaluateStudyFollowUp(kind, answers);
     case "D2":
-      return evaluateD2(answers);
+      return evaluateD2(answers, context);
     case "D21":
       return evaluateD21(answers);
     default:

@@ -1,13 +1,35 @@
-import "server-only";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { INDICATION_LABELS } from "./episodes";
+import { reactionOver72h } from "./alerts";
+import { INDICATION_LABELS } from "./labels";
+import type { Answers } from "./questionnaires";
+import { daysSinceLastSession } from "./studies/time";
 
 // Métriques agrégées du réseau (spécifications section 8.2).
 // Règle de taille de cellule minimale (8.3 / ADM-07) : toute cellule
 // portant sur moins de MIN_CELL_SIZE épisodes est supprimée des vues
 // et exports pour réduire le risque de ré-identification.
 
+//
+// Consentement : seuls comptent les épisodes dont le patient a accepté
+// l'usage collectif de ses réponses (AGGREGATED_RESEARCH) sans l'avoir retiré.
+// La complétude suit les questionnaires envoyés : elle inclut aussi les
+// patients pas encore interrogés, mais jamais ceux qui ont refusé. Le nombre
+// d'alertes ouvertes sert à la vigilance et porte sur tout le réseau.
+
 export const MIN_CELL_SIZE = 5;
+
+const ACTIVE_RESEARCH_CONSENT = {
+  type: "AGGREGATED_RESEARCH",
+  granted: true,
+  withdrawnAt: null,
+} satisfies Prisma.ConsentRecordWhereInput;
+const CONSENTED = {
+  consents: { some: ACTIVE_RESEARCH_CONSENT },
+} satisfies Prisma.EpisodeWhereInput;
+const NOT_REFUSED = {
+  OR: [CONSENTED, { consents: { none: { type: "AGGREGATED_RESEARCH" } } }],
+} satisfies Prisma.EpisodeWhereInput;
 
 const IMPROVED = ["beaucoup_mieux", "mieux"];
 
@@ -28,14 +50,21 @@ export interface NetworkMetrics {
 export async function computeNetworkMetrics(): Promise<NetworkMetrics> {
   const [episodeCount, practitionerCount, openAlerts, tasks, responses, episodes] =
     await Promise.all([
-      prisma.episode.count(),
+      prisma.episode.count({ where: CONSENTED }),
       prisma.user.count({ where: { role: "PRACTITIONER" } }),
       prisma.alert.count({ where: { status: { in: ["NEW", "ACKNOWLEDGED"] } } }),
-      prisma.formTask.groupBy({ by: ["kind", "status"], _count: true }),
+      prisma.formTask.groupBy({ by: ["kind", "status"], where: { episode: NOT_REFUSED }, _count: true }),
       prisma.questionnaireResponse.findMany({
-        select: { kind: true, answers: true, episodeId: true },
+        where: { episode: CONSENTED },
+        select: {
+          kind: true,
+          answers: true,
+          episodeId: true,
+          submittedAt: true,
+          episode: { select: { treatmentSessions: { select: { performedAt: true } } } },
+        },
       }),
-      prisma.episode.findMany({ select: { id: true, mainIndication: true } }),
+      prisma.episode.findMany({ where: CONSENTED, select: { id: true, mainIndication: true } }),
     ]);
 
   const completion = ["T0", "D2", "D21"].map((kind) => {
@@ -48,7 +77,11 @@ export async function computeNetworkMetrics(): Promise<NetworkMetrics> {
   const parsed = responses.map((r) => ({
     kind: r.kind,
     episodeId: r.episodeId,
-    answers: JSON.parse(r.answers) as Record<string, unknown>,
+    answers: JSON.parse(r.answers) as Answers,
+    daysSinceSession: daysSinceLastSession(
+      r.episode.treatmentSessions.map((s) => s.performedAt),
+      r.submittedAt,
+    ),
   }));
 
   const t0 = parsed.filter((r) => r.kind === "T0");
@@ -84,8 +117,7 @@ export async function computeNetworkMetrics(): Promise<NetworkMetrics> {
 
   const reactionOver72hRate =
     d2.length >= MIN_CELL_SIZE
-      ? d2.filter((r) => ["oui", "en_cours"].includes(String(r.answers.reaction_over_72h))).length /
-        d2.length
+      ? d2.filter((r) => reactionOver72h(r.answers, r.daysSinceSession)).length / d2.length
       : null;
 
   const redFlagRate =

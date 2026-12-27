@@ -444,7 +444,7 @@ function itemRows(): Row[] {
   }
   for (const kind of Object.keys(FORMS).sort(byString))
     for (const f of FORMS[kind].fields)
-      if (f.type !== "text") rows.push(fieldRow(kind, QUESTIONNAIRE_VERSION, null, f.id, f));
+      if (f.type !== "text") rows.push(fieldRow(kind, FORMS[kind].version ?? QUESTIONNAIRE_VERSION, null, f.id, f));
   return rows;
 }
 
