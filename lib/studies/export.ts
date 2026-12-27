@@ -12,7 +12,7 @@ import { prisma } from "../db";
 import { INSTRUMENTS } from "../instruments";
 import { FORMS, QUESTIONNAIRE_VERSION, type FieldDef } from "../questionnaires";
 import { CORRECTABLE, type CorrectionObject } from "../correction-fields";
-import { resolveTaskForm } from "./forms";
+import { POST_SESSION_FORM, resolveTaskForm } from "./forms";
 import {
   eligibilityItems,
   FIDELITY_CHECKLIST,
@@ -171,6 +171,8 @@ export function buildStudyExport(data: ExportData, options: ExportOptions): Stud
       first_session_date: options.calendarDates && e.firstSessionOn ? isoDay(e.firstSessionOn) : null,
       baseline_submitted_day: instantDay(e.baselineSubmittedAt),
       enrolment_status: e.status,
+      course_end_day: civilDay(e.courseEndedOn),
+      course_end_reason: e.courseEndReason,
       withdrawal_day: instantDay(e.withdrawnAt),
       withdrawal_reason: e.withdrawalReason,
       data_retention: e.dataRetention,
@@ -442,9 +444,11 @@ function itemRows(): Row[] {
     for (const f of def.items)
       if (f.type !== "text") rows.push(fieldRow(def.code, def.version, def.scoringVersion, `${def.code}.${f.id}`, f));
   }
-  for (const kind of Object.keys(FORMS).sort(byString))
-    for (const f of FORMS[kind].fields)
-      if (f.type !== "text") rows.push(fieldRow(kind, FORMS[kind].version ?? QUESTIONNAIRE_VERSION, null, f.id, f));
+  const forms = { ...FORMS, [POST_SESSION_FORM.kind]: POST_SESSION_FORM };
+  for (const kind of Object.keys(forms).sort(byString))
+    for (const f of forms[kind].fields)
+      // Les items d'instruments (préfixés) sont déjà décrits plus haut.
+      if (f.type !== "text" && !f.id.includes(".")) rows.push(fieldRow(kind, forms[kind].version ?? QUESTIONNAIRE_VERSION, null, f.id, f));
   return rows;
 }
 

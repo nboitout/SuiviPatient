@@ -13,6 +13,7 @@ import {
 } from "@/lib/adverse-event-labels";
 import {
   DATA_RETENTION,
+  COURSE_END_REASONS,
   DEVIATION_LABELS,
   ENROLMENT_STATUS_LABELS,
   PHYSICIAN_CONFIRMATIONS,
@@ -35,6 +36,7 @@ import AlertActions from "@/components/AlertActions";
 import RegenerateLink from "@/components/RegenerateLink";
 import TreatmentSessionHistory from "@/components/TreatmentSessionHistory";
 import LinkEpisodePatientForm from "@/components/LinkEpisodePatientForm";
+import StudyCourseEndForm from "@/components/StudyCourseEndForm";
 import StudyWithdrawalForm from "@/components/StudyWithdrawalForm";
 import { DURATIONS, MEDICAL_ASSESSMENTS } from "@/lib/registry";
 
@@ -107,7 +109,12 @@ export default async function EpisodePage({
   const enrolment = episode.enrolment;
   const writable =
     episode.status !== "REVOKED" &&
-    !(enrolment && (enrolment.study.status === "LOCKED" || enrolment.status === "WITHDRAWN"));
+    !(
+      enrolment &&
+      (enrolment.study.status === "LOCKED" ||
+        enrolment.status !== "ENROLLED" ||
+        enrolment.courseEndedOn)
+    );
   // Corrections tracées : étude non verrouillée, y compris après un retrait.
   const correctable = Boolean(enrolment && enrolment.study.status !== "LOCKED");
   const correctionBase = correctable ? `/praticien/episode/${id}/corriger` : undefined;
@@ -304,6 +311,17 @@ export default async function EpisodePage({
                   : "à enregistrer après le questionnaire initial"}
               </dd>
             </div>
+            {enrolment.courseEndedOn ? (
+              <div>
+                <dt>Fin de cure</dt>
+                <dd>
+                  {enrolment.courseEndedOn.toLocaleDateString("fr-FR", { timeZone: "UTC" })} ·{" "}
+                  {COURSE_END_REASONS[
+                    enrolment.courseEndReason as keyof typeof COURSE_END_REASONS
+                  ] ?? enrolment.courseEndReason}
+                </dd>
+              </div>
+            ) : null}
           </dl>
           <h3>Événements indésirables ({episode.adverseEvents.length})</h3>
           {episode.adverseEvents.length > 0 ? (
@@ -401,6 +419,12 @@ export default async function EpisodePage({
                 </table>
               </div>
             </details>
+          ) : null}
+          {enrolment.firstSessionOn &&
+          !enrolment.courseEndedOn &&
+          enrolment.status !== "WITHDRAWN" &&
+          enrolment.study.status !== "LOCKED" ? (
+            <StudyCourseEndForm episodeId={id} />
           ) : null}
           {enrolment.status === "ENROLLED" && enrolment.study.status !== "LOCKED" ? (
             <StudyWithdrawalForm episodeId={id} />

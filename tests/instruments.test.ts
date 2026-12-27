@@ -78,7 +78,7 @@ test("licensed instruments without verified text are refused in production", () 
 
 test("composed study forms prefix item ids and keep the safety screen first", () => {
   for (const indication of Object.keys(STUDY_INDICATIONS) as StudyIndication[]) {
-    for (const timepoint of ["STUDY_T0", "STUDY_S1", "STUDY_EOC", "STUDY_D90", "STUDY_D180"] as const) {
+    for (const timepoint of ["STUDY_T0", "STUDY_S1"] as const) {
       const form = buildStudyForm(indication, timepoint, DEV);
       const ids = form.fields.map((f) => f.id);
       assert.equal(new Set(ids).size, ids.length, `${indication} ${timepoint}`);
@@ -91,8 +91,39 @@ test("composed study forms prefix item ids and keep the safety screen first", ()
   }
 });
 
+test("the main measure is asked in the same words before treatment and at day 3-4", () => {
+  const post = resolveTaskForm(
+    { kind: "STUDY_POST", occurrence: 1, diaryType: null, diaryDay: null }, "OAB", PRODUCTION_POLICY,
+  );
+  for (const indication of Object.keys(STUDY_INDICATIONS) as StudyIndication[]) {
+    const label = (form: FormDef) =>
+      form.fields.find((f) => f.id === "MAIN_SYMPTOM.intensity")?.label;
+    assert.ok(label(post));
+    assert.equal(label(buildStudyForm(indication, "STUDY_T0", DEV)), label(post), indication);
+  }
+});
+
+test("the check after each session asks about usual function", () => {
+  const form = resolveTaskForm(
+    { kind: "STUDY_POST", occurrence: 2, diaryType: null, diaryDay: null },
+    "OAB",
+    PRODUCTION_POLICY,
+  );
+  assert.equal(form.kind, "STUDY_POST");
+  assert.deepEqual(form.fields.slice(0, 4).map((f) => f.id), [
+    "MAIN_SYMPTOM.intensity",
+    "MAIN_SYMPTOM.limitation",
+    "symptom_change",
+    "usual_function",
+  ]);
+  assert.deepEqual(
+    scoreAnswers(form, { "MAIN_SYMPTOM.intensity": 3, "MAIN_SYMPTOM.limitation": 2 }).map((s) => [s.scale, s.value]),
+    [["intensity", 3], ["limitation", 2]],
+  );
+});
+
 test("scores are computed per instrument from prefixed answers", () => {
-  const form = buildStudyForm("MALE_LUTS_CPPS", "STUDY_EOC", DEV);
+  const form = buildStudyForm("MALE_LUTS_CPPS", "STUDY_T0", DEV);
   const answers: Record<string, string | number> = {};
   for (let i = 1; i <= 7; i++) answers[`IPSS.q${i}`] = "1";
   answers["IPSS.qol"] = "2";

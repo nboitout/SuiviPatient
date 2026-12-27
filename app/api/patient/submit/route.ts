@@ -11,7 +11,7 @@ import { evaluate } from "@/lib/alerts";
 import { defaultPolicy } from "@/lib/instruments";
 import { FormUnavailableError, resolveTaskForm, scoreAnswers } from "@/lib/studies/forms";
 import { STUDY_CONSENT } from "@/lib/studies/consent-texts";
-import { reanchorCycles } from "@/lib/studies/records";
+import { closeFollowUpIfDone, reanchorCycles } from "@/lib/studies/records";
 import { daysSinceLastSession } from "@/lib/studies/time";
 import type { ConsentType } from "@prisma/client";
 
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
   const userAgent = req.headers.get("user-agent")?.slice(0, 255) ?? null;
   const now = new Date();
   const sessions =
-    task.kind === "D2"
+    task.kind === "D2" || task.kind === "STUDY_POST"
       ? await prisma.treatmentSession.findMany({
           where: { episodeId: episode.id },
           select: { performedAt: true },
@@ -193,13 +193,7 @@ export async function POST(req: NextRequest) {
         if (typeof start === "string")
           await reanchorCycles(tx, episode.id, task.occurrence, new Date(`${start}T00:00:00.000Z`), now);
       }
-      if (task.kind === "STUDY_D180") {
-        await tx.studyEnrolment.update({
-          where: { id: enrolment.id },
-          data: { status: "COMPLETED" },
-        });
-        await tx.episode.update({ where: { id: episode.id }, data: { status: "COMPLETED" } });
-      }
+      if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episode.id, now);
     } else if (task.kind === "D21") {
       // J21 rempli → épisode de routine terminé
       await tx.episode.update({ where: { id: episode.id }, data: { status: "COMPLETED" } });

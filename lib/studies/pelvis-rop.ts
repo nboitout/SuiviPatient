@@ -26,10 +26,7 @@ export type TargetRegion =
 
 export type StudyTimepoint =
   | "STUDY_T0"
-  | "STUDY_S1"
-  | "STUDY_EOC"
-  | "STUDY_D90"
-  | "STUDY_D180";
+  | "STUDY_S1";
 
 export type DiaryType = "BLADDER" | "STOOL" | "CYCLE";
 
@@ -45,36 +42,44 @@ export interface StudyIndicationDef {
   sex: "F" | "M" | null;
   inclusion: EligibilityItem[];
   exclusion: EligibilityItem[];
+  // Avant la première séance : gêne du jour, puis questionnaires validés qui
+  // décrivent les patients (leur période de rappel dépasse J3-J4).
   instruments: Record<StudyTimepoint, string[]>;
   diaries: DiaryType[];
-  primary: { instrument: string; scale: string; timepoint: StudyTimepoint };
+  // Mesure principale et tâche qui la porte : le point J3-J4 (celui de la
+  // dernière séance donne le résultat), ou un carnet.
+  primary: {
+    instrument: string;
+    scale: string;
+    task: "STUDY_POST" | "DIARY";
+  };
 }
 
 export const PELVIS_ROP = {
   code: "PELVIS-ROP",
   title: "Registre PELVIS-ROP : troubles fonctionnels pelviens",
-  protocolVersion: "pelvis-rop-0.2-brouillon",
+  protocolVersion: "pelvis-rop-0.3-brouillon",
   eligibilityVersion: "eligibilite-0.1",
-  consentVersion: "consentement-etude-0.1-brouillon",
-  scheduleVersion: "calendrier-0.1",
+  consentVersion: "consentement-etude-0.2-brouillon",
+  scheduleVersion: "calendrier-0.2",
   fidelityVersion: "fidelite-0.1",
-  // Durée de la cure avant le bilan de fin de cure (semaines).
-  courseWeeks: 6,
+  // Fenêtre du livre (chapitre 2, 2.2 et 9.4) : une à trois séances, sans délai
+  // fixe entre elles, et un point de décision à J3-J4 après chacune. Le point
+  // qui suit la dernière séance donne le résultat principal.
+  maxSessions: 3,
+  postSessionDay: 3,
   // Fenêtres en jours autour de chaque échéance : [avant, après].
   windows: {
     STUDY_S1: [0, 2],
-    D2: [1, 5],
-    STUDY_EOC: [7, 14],
-    STUDY_D90: [14, 14],
-    STUDY_D180: [14, 21],
+    STUDY_POST: [0, 2],
   } as Record<string, [number, number]>,
   // Durée de validité du lien patient d'un épisode d'étude (jours).
-  linkLifetimeDays: 400,
+  linkLifetimeDays: 120,
   // Délai maximal entre l'inclusion et la première séance (jours).
-  maxDaysToFirstSession: 60,
+  maxDaysToFirstSession: 14,
   bladderDiaryDays: 3,
   // Nombre de cycles suivis après la première séance (dysménorrhée).
-  followedCycles: 6,
+  followedCycles: 1,
   export: { includeCalendarDates: false },
 } as const;
 
@@ -110,13 +115,10 @@ const COMMON_EXCLUSION: EligibilityItem[] = [
 
 const FOLLOW = ["OFF_TARGET", "PSS10", "EQ5D5L"];
 
-function instrumentsFor(primary: string[]): Record<StudyTimepoint, string[]> {
+function instrumentsFor(symptoms: string[]): Record<StudyTimepoint, string[]> {
   return {
-    STUDY_T0: [...primary, ...FOLLOW],
+    STUDY_T0: ["MAIN_SYMPTOM", ...symptoms, ...FOLLOW],
     STUDY_S1: ["CEQ"],
-    STUDY_EOC: [...primary, "PGIC", ...FOLLOW],
-    STUDY_D90: [...primary, "PGIC", "OFF_TARGET"],
-    STUDY_D180: [...primary, "PGIC", "OFF_TARGET", "EQ5D5L"],
   };
 }
 
@@ -158,7 +160,7 @@ export const STUDY_INDICATIONS: Record<StudyIndication, StudyIndicationDef> = {
     ],
     instruments: instrumentsFor(["ICIQ_OAB", "ICIQ_UI_SF", "OABQ_SF"]),
     diaries: ["BLADDER"],
-    primary: { instrument: "OABQ_SF", scale: "symptom_bother", timepoint: "STUDY_EOC" },
+    primary: { instrument: "MAIN_SYMPTOM", scale: "intensity", task: "STUDY_POST" },
   },
   MALE_LUTS_CPPS: {
     label:
@@ -192,7 +194,7 @@ export const STUDY_INDICATIONS: Record<StudyIndication, StudyIndicationDef> = {
     ],
     instruments: instrumentsFor(["NIH_CPSI", "IPSS"]),
     diaries: ["BLADDER"],
-    primary: { instrument: "NIH_CPSI", scale: "total", timepoint: "STUDY_EOC" },
+    primary: { instrument: "MAIN_SYMPTOM", scale: "intensity", task: "STUDY_POST" },
   },
   PRIMARY_DYSMENORRHOEA: {
     label: "Dysménorrhée primaire",
@@ -227,7 +229,9 @@ export const STUDY_INDICATIONS: Record<StudyIndication, StudyIndicationDef> = {
     ],
     instruments: instrumentsFor(["MENSTRUAL_PAIN"]),
     diaries: ["CYCLE"],
-    primary: { instrument: "MENSTRUAL_PAIN", scale: "worst_pain", timepoint: "STUDY_EOC" },
+    // Exception : la douleur des règles ne se mesure que pendant des règles, donc
+    // aux premières qui suivent la première séance.
+    primary: { instrument: "CYCLE_DIARY", scale: "worst_pain", task: "DIARY" },
   },
   FUNCTIONAL_CONSTIPATION: {
     label: "Constipation fonctionnelle (critères de Rome IV)",
@@ -261,8 +265,8 @@ export const STUDY_INDICATIONS: Record<StudyIndication, StudyIndicationDef> = {
       },
     ],
     instruments: instrumentsFor(["PAC_SYM", "PAC_QOL"]),
-    diaries: ["STOOL"],
-    primary: { instrument: "PAC_SYM", scale: "total", timepoint: "STUDY_EOC" },
+    diaries: [],
+    primary: { instrument: "MAIN_SYMPTOM", scale: "intensity", task: "STUDY_POST" },
   },
 };
 
@@ -383,6 +387,14 @@ export const WITHDRAWAL_REASONS = {
   autre: "Autre",
 };
 
+// Fin de la cure, décidée au point J3-J4 (livre, chapitre 2, 9.4). Enregistrer
+// une nouvelle séance vaut décision de poursuivre.
+export const COURSE_END_REASONS = {
+  GOAL_REACHED: "Objectif atteint : symptôme nettement réduit, fonctionnement habituel retrouvé",
+  INCOMPLETE: "Amélioration incomplète, sans nouvelle séance",
+  RECONSIDER: "Réponse absente ou défavorable : indication à reconsidérer",
+};
+
 export const DATA_RETENTION = {
   KEEP: "Le patient accepte que les données déjà recueillies soient conservées",
   ERASE: "Le patient demande l’exclusion de ses données",
@@ -393,6 +405,7 @@ export const DEVIATION_LABELS: Record<string, string> = {
   BASELINE_AFTER_EXPOSURE: "Questionnaire initial rempli après le début de la séance 1",
   BASELINE_DIARY_INCOMPLETE: "Carnet de référence incomplet avant la séance 1",
   FIRST_SESSION_LATE: "Première séance au-delà du délai prévu après l’inclusion",
+  SESSION_OUTSIDE_PLAN: "Séance au-delà de trois, ou avant le point de décision J3",
   FIDELITY_CORE_INCOMPLETE: "Éléments essentiels de la séance non réalisés",
 };
 
@@ -411,9 +424,14 @@ export const PENDING_DECISIONS: { key: string; label: string; current: string }[
       .join(" · "),
   },
   {
-    key: "courseWeeks",
-    label: "Durée de la cure avant le bilan de fin de cure",
-    current: `${PELVIS_ROP.courseWeeks} semaines`,
+    key: "threshold",
+    label: "Baisse de la gêne qui définit un répondeur (échelle de 0 à 10)",
+    current: "Non fixée ; 30 % proposés",
+  },
+  {
+    key: "later",
+    label: "Bilan plus tardif, pour savoir si l’effet dure",
+    current: "Aucun : le recueil s’arrête à J3-J4 après la dernière séance",
   },
   {
     key: "windows",
@@ -448,6 +466,13 @@ export function indicationDef(indication: string): StudyIndicationDef | null {
   return Object.hasOwn(STUDY_INDICATIONS, indication)
     ? STUDY_INDICATIONS[indication as StudyIndication]
     : null;
+}
+
+export function isPrimaryTask(
+  indication: string,
+  task: { kind: string },
+): boolean {
+  return indicationDef(indication)?.primary.task === task.kind;
 }
 
 export function eligibilityItems(indication: StudyIndication) {

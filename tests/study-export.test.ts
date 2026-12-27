@@ -34,7 +34,7 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
     studyId: "study",
     subjectRef,
     studyIndication: "OAB",
-    protocolVersion: "pelvis-rop-0.2-brouillon",
+    protocolVersion: "pelvis-rop-0.3-brouillon",
     eligibilityVersion: "eligibilite-0.1",
     eligibility: { age_18: "oui" },
     physicianConfirmation: "DOCUMENT",
@@ -48,6 +48,8 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
     dataRetention: null,
     baselineSubmittedAt: at("2026-11-01T09:00:00Z"),
     firstSessionOn: d("2026-11-03"),
+    courseEndedOn: null,
+    courseEndReason: null,
     cycleAnchor: null,
     cycleLengthDays: null,
     deviations: [
@@ -72,7 +74,7 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
           performedAt: d("2026-11-03"),
           startTime: "10:00",
           durationMinutes: 45,
-          protocolVersion: "pelvis-rop-0.2-brouillon",
+          protocolVersion: "pelvis-rop-0.3-brouillon",
           catalogVersion: { version: "catalogue-0.1-brouillon" },
           fidelityVersion: "fidelite-0.1",
           fidelity: { safety_check: "oui", core_zones: "non" },
@@ -120,7 +122,7 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
           closesAt: d("2026-11-15"),
           status: "COMPLETED",
           response: {
-            questionnaireVersion: "pelvis-rop-0.2-brouillon/OAB/STUDY_T0",
+            questionnaireVersion: "pelvis-rop-0.3-brouillon/OAB/STUDY_T0",
             submittedAt: at("2026-11-01T09:00:00Z"),
             answers: JSON.stringify({
               safety_screen: ["none"],
@@ -141,8 +143,8 @@ function enrolment(subjectRef: string, overrides: Record<string, unknown> = {}) 
           },
         },
         {
-          id: "eoc",
-          kind: "STUDY_EOC",
+          id: "post",
+          kind: "STUDY_POST",
           occurrence: 1,
           diaryType: null,
           diaryDay: null,
@@ -194,7 +196,7 @@ function data(): ExportData {
     study: {
       id: "study",
       code: "PELVIS-ROP",
-      protocolVersion: "pelvis-rop-0.2-brouillon",
+      protocolVersion: "pelvis-rop-0.3-brouillon",
       status: "RECRUITING",
     },
     enrolments: [

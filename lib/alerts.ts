@@ -57,20 +57,21 @@ export interface EvaluationContext {
 export function evaluateD2(
   answers: Answers,
   { daysSinceSession }: EvaluationContext = { daysSinceSession: null },
+  when = "J2",
 ): AlertCandidate[] {
   const alerts: AlertCandidate[] = [];
   if (answers.symptom_change === "beaucoup_pire") {
     alerts.push({
       type: "STRONG_WORSENING",
       severity: "HIGH",
-      detail: "Symptôme principal « beaucoup moins bien » à J2.",
+      detail: `Symptôme principal « beaucoup moins bien » à ${when}.`,
       patientMessage: MSG_WORSENING,
     });
   } else if (answers.symptom_change === "pire") {
     alerts.push({
       type: "STRONG_WORSENING",
       severity: "MEDIUM",
-      detail: "Symptôme principal « moins bien » à J2.",
+      detail: `Symptôme principal « moins bien » à ${when}.`,
       patientMessage: MSG_WORSENING,
     });
   }
@@ -79,7 +80,7 @@ export function evaluateD2(
     alerts.push({
       type: "HIGH_REACTION_INTENSITY",
       severity: "MEDIUM",
-      detail: `Intensité de réaction ${intensity}/10 à J2.`,
+      detail: `Intensité de réaction ${intensity}/10 à ${when}.`,
       patientMessage: MSG_OVER_72H,
     });
   }
@@ -139,12 +140,15 @@ export function evaluate(
     case "T0":
     case "STUDY_T0":
       return evaluateT0(answers);
+    // Calendrier d'étude 0.1 (anciens suivis).
     case "STUDY_EOC":
     case "STUDY_D90":
     case "STUDY_D180":
       return evaluateStudyFollowUp(kind, answers);
     case "D2":
       return evaluateD2(answers, context);
+    case "STUDY_POST":
+      return evaluateD2(answers, context, "J3-J4");
     case "D21":
       return evaluateD21(answers);
     default:

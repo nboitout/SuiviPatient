@@ -134,3 +134,20 @@ décision prise.
   - Corrigé : les actions d’étude apparaissaient en codes bruts dans
     l’activité récente de l’administration ; elles ont maintenant un libellé.
   - À décider : construction de production avec Turbopack dans ce dossier.
+
+## 27 décembre 2026 : calendrier du livre (J3-J4 après chaque séance)
+
+Le calendrier de l’étude suit le chapitre 2 du livre (2.2 et 9.4) : une à trois
+séances sans délai fixe, un point 3 à 4 jours après chacune, et le résultat
+principal au point qui suit la dernière. Les bilans à J90 et J180 sont retirés.
+Le praticien enregistre la décision de fin de cure. Base locale jetable,
+patients fictifs.
+
+- Tests unitaires : 67 réussis.
+- Tests d’intégration (PostgreSQL) : 21 réussis. Au premier passage, 4 ont
+  échoué (réponses fictives incomplètes, nettoyage d’un test) ; après
+  correction, les deux fichiers concernés ont été relancés, les autres non.
+- Tests d’accès sur l’application compilée : 7 réussis.
+- Migration appliquée sur une base vide, sans écart avec le schéma.
+- Étude fictive chargée (32 patients), export produit, écrans du point J3-J4 et
+  de la fin de cure vérifiés dans un navigateur.

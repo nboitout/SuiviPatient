@@ -331,12 +331,13 @@ enum FormKind {
   D7
   D21
   // Calendrier d'étude (PELVIS-ROP) : ligne de base, après séance 1,
-  // fin de cure, J90 et J180 ; carnets répétés (vessie, selles, cycle).
+  // point J3-J4 après chaque séance ; carnets répétés (vessie, cycle). EOC, D90 et D180 : calendrier 0.1.
   STUDY_T0
   STUDY_S1
   STUDY_EOC
   STUDY_D90
   STUDY_D180
+  STUDY_POST
   DIARY
 }
 
@@ -589,6 +590,9 @@ model StudyEnrolment {
   dataRetention         String?
   baselineSubmittedAt   DateTime?
   firstSessionOn        DateTime?           @db.Date
+  // Décision du point J3-J4 : pas de nouvelle séance (COURSE_END_REASONS).
+  courseEndedOn         DateTime?           @db.Date
+  courseEndReason       String?
   cycleAnchor           DateTime?           @db.Date
   cycleLengthDays       Int?
   screeningEntry        ScreeningLogEntry?

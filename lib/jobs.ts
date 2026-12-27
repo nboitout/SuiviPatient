@@ -7,7 +7,8 @@ import { randomBytes, createHash } from "crypto";
 import { prisma } from "./db";
 import { sendEmail } from "./notify";
 import { currentOpenTask } from "./studies/schedule";
-import { indicationDef } from "./studies/pelvis-rop";
+import { closeFollowUpIfDone } from "./studies/records";
+import { isPrimaryTask } from "./studies/pelvis-rop";
 
 const DAY = 86400000;
 // Au plus deux rappels par questionnaire, un message par patient et par jour.
@@ -100,14 +101,13 @@ async function expireTasks(now: Date) {
     // le patient ou documenter la perte de vue.
     for (const task of expiring) {
       const indication = task.episode.enrolment?.studyIndication;
-      const def = indication ? indicationDef(indication) : null;
-      if (!def || def.primary.timepoint !== task.kind) continue;
+      if (!indication || !isPrimaryTask(indication, task)) continue;
       await tx.alert.create({
         data: {
           episodeId: task.episodeId,
           type: "INCOMPLETE_STUDY_TIMEPOINT",
           severity: "LOW",
-          detail: "Questionnaire du critère principal non rempli dans sa fenêtre de recueil.",
+          detail: "Mesure du critère principal non remplie dans sa fenêtre de recueil.",
         },
       });
       alerts += 1;
@@ -252,32 +252,20 @@ async function legacyReminders(now: Date) {
   return sent;
 }
 
-// Fin de la fenêtre J180 : le suivi d'étude est clos.
-async function closeEnrolments() {
+// Cure terminée et plus aucun recueil attendu : le suivi d'étude est clos.
+async function closeEnrolments(now: Date) {
   const enrolments = await prisma.studyEnrolment.findMany({
     where: {
       status: "ENROLLED",
+      firstSessionOn: { not: null },
       study: { status: { not: "LOCKED" } },
-      episode: { formTasks: { some: { kind: "STUDY_D180", status: "EXPIRED" } } },
     },
-    include: {
-      episode: { select: { formTasks: { where: { kind: { in: ["STUDY_EOC", "STUDY_D90"] } } } } },
-    },
+    select: { episodeId: true },
   });
-  for (const enrolment of enrolments) {
-    const anyFollowUp = enrolment.episode.formTasks.some((t) => t.status === "COMPLETED");
-    await prisma.$transaction([
-      prisma.studyEnrolment.update({
-        where: { id: enrolment.id },
-        data: { status: anyFollowUp ? "COMPLETED" : "LOST_TO_FOLLOW_UP" },
-      }),
-      prisma.episode.update({
-        where: { id: enrolment.episodeId },
-        data: { status: "COMPLETED" },
-      }),
-    ]);
-  }
-  return enrolments.length;
+  let closed = 0;
+  for (const { episodeId } of enrolments)
+    if (await prisma.$transaction((tx) => closeFollowUpIfDone(tx, episodeId, now))) closed += 1;
+  return closed;
 }
 
 export async function runTick(now: Date): Promise<TickResult> {
@@ -285,7 +273,7 @@ export async function runTick(now: Date): Promise<TickResult> {
   const opened = await openTasks(now);
   const { sent, failures } = await studyReminders(now);
   const legacy = await legacyReminders(now);
-  const closedEnrolments = await closeEnrolments();
+  const closedEnrolments = await closeEnrolments(now);
   return {
     now: now.toISOString(),
     expired,

@@ -32,13 +32,15 @@ import { resolveTaskForm, scoreAnswers } from "../lib/studies/forms";
 import {
   eligibilityItems,
   FIDELITY_CHECKLIST,
-  indicationDef,
+  isPrimaryTask,
   PELVIS_ROP,
   type StudyIndication,
 } from "../lib/studies/pelvis-rop";
 import {
   acceptStudyProtocol,
   ensureStudy,
+  closeFollowUpIfDone,
+  endStudyCourse,
   recordScreening,
   reanchorCycles,
 } from "../lib/studies/records";
@@ -138,9 +140,12 @@ function answerFor(field: FieldDef, c: Condition, periodStart: Date | null): Ans
 
 type Reaction = "none" | "short" | "over72h";
 
-function d2Answers(c: Condition, reaction: Reaction): Answers {
+function postAnswers(c: Condition, reaction: Reaction): Answers {
   return {
-    symptom_change: c.change < -0.2 ? "un_peu_mieux" : "inchange",
+    "MAIN_SYMPTOM.intensity": Math.round(clamp(c.level + between(-0.05, 0.05)) * 10),
+    "MAIN_SYMPTOM.limitation": Math.round(clamp(c.level + between(-0.1, 0.05)) * 10),
+    symptom_change: c.change < -0.05 ? "un_peu_mieux" : "inchange",
+    usual_function: c.change < -0.3 ? "oui" : c.change < -0.1 ? "en_partie" : "non",
     reactions: reaction === "none" ? ["aucune"] : ["fatigue", "courbatures"],
     ...(reaction === "none"
       ? {}
@@ -164,8 +169,8 @@ async function submit(taskId: string, condition: Condition, reaction: Reaction, 
   const periodStart = task.diaryType === "CYCLE" ? addDays(task.openFrom, -2) : null;
   const answers = keepVisibleAnswers(
     form,
-    task.kind === "D2"
-      ? d2Answers(condition, reaction)
+    task.kind === "STUDY_POST"
+      ? postAnswers(condition, reaction)
       : Object.fromEntries(form.fields.map((f) => [f.id, answerFor(f, condition, periodStart)])),
   );
   const invalid = await at(when, async () => validateAnswers(form, answers));
@@ -212,16 +217,13 @@ async function submit(taskId: string, condition: Condition, reaction: Reaction, 
       });
     if (periodStart)
       await reanchorCycles(tx, task.episodeId, task.occurrence, periodStart, when);
-    if (task.kind === "STUDY_D180") {
-      await tx.studyEnrolment.update({ where: { id: enrolment.id }, data: { status: "COMPLETED" } });
-      await tx.episode.update({ where: { id: task.episodeId }, data: { status: "COMPLETED" } });
-    }
+    await closeFollowUpIfDone(tx, task.episodeId, when);
   });
 }
 
 // ---------- Scénarios ----------
 
-// Variation de la gêne à la fin de la cure.
+// Variation de la gêne à J3-J4 après la dernière séance.
 const EVOLUTION = { better: -0.38, slight: -0.12, same: 0, worse: 0.16 };
 
 interface Scenario {
@@ -230,8 +232,8 @@ interface Scenario {
   ago: number;
   evolution: keyof typeof EVOLUTION;
   reaction?: Reaction;
-  // Ne remplit pas le questionnaire de fin de cure.
-  missesEoc?: boolean;
+  // Ne remplit pas le point J3-J4 de la dernière séance.
+  missesLast?: boolean;
   // Ne répond plus après la première séance.
   silent?: boolean;
   baselineMissing?: boolean;
@@ -254,7 +256,7 @@ const SCENARIOS: Scenario[] = [
   { indication: OAB, ago: 140, evolution: "worse" },
   { indication: OAB, ago: 128, evolution: "slight" },
   { indication: OAB, ago: 96, evolution: "better", fidelityGap: "core_zones" },
-  { indication: OAB, ago: 75, evolution: "same", missesEoc: true },
+  { indication: OAB, ago: 75, evolution: "same", missesLast: true },
   { indication: OAB, ago: 38, evolution: "slight" },
   { indication: OAB, ago: 16, evolution: "same" },
   { indication: OAB, ago: 3, evolution: "same" },
@@ -265,7 +267,7 @@ const SCENARIOS: Scenario[] = [
     indication: CON,
     ago: 150,
     evolution: "same",
-    withdraw: { afterDays: 31, reason: "patient", data: "KEEP" },
+    withdraw: { afterDays: 9, reason: "patient", data: "KEEP" },
   },
   { indication: CON, ago: 117, evolution: "better" },
   { indication: CON, ago: 88, evolution: "worse", event: "serious" },
@@ -279,7 +281,7 @@ const SCENARIOS: Scenario[] = [
     indication: DYS,
     ago: 122,
     evolution: "same",
-    withdraw: { afterDays: 40, reason: "patient", data: "ERASE" },
+    withdraw: { afterDays: 10, reason: "patient", data: "ERASE" },
   },
   { indication: DYS, ago: 91, evolution: "better" },
   { indication: DYS, ago: 48, evolution: "slight" },
@@ -287,7 +289,7 @@ const SCENARIOS: Scenario[] = [
   { indication: MEN, ago: 222, evolution: "slight" },
   { indication: MEN, ago: 164, evolution: "same" },
   { indication: MEN, ago: 109, evolution: "better", reaction: "short" },
-  { indication: MEN, ago: 70, evolution: "same", missesEoc: true },
+  { indication: MEN, ago: 70, evolution: "same", missesLast: true },
   { indication: MEN, ago: 27, evolution: "slight" },
 ];
 
@@ -390,11 +392,12 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
   const episodeId = await enrol(s, index, practitionerId, start);
   const past = (d: Date) => d < realNow;
 
+  // Une ou deux séances si l'amélioration suffit, trois sinon.
+  const sessionDays = s.evolution !== "better" ? [0, 5, 10] : index % 5 === 0 ? [0] : [0, 5];
   // État du patient n jours après la première séance.
   const condition = (day: number): Condition => {
-    const course = clamp(day / (PELVIS_ROP.courseWeeks * 7));
-    const later = day > 60 ? 0.85 : 1;
-    const change = EVOLUTION[s.evolution] * course * later;
+    const course = clamp(day / (sessionDays.at(-1)! + PELVIS_ROP.postSessionDay));
+    const change = EVOLUTION[s.evolution] * course;
     return {
       level: clamp(baseline.level + change),
       general: clamp(baseline.general + change * 0.15),
@@ -410,13 +413,39 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
   }
 
   const day0 = addDays(civilDate(start), 7);
-  const sessionDays = Array.from({ length: PELVIS_ROP.courseWeeks }, (_, i) => i * 7);
   const withdrawalAt = s.withdraw ? addDays(day0, s.withdraw.afterDays) : null;
   const sessions: string[] = [];
+  const seen = new Set<string>();
+  const answer = async (task: Awaited<ReturnType<typeof tasks>>[number]) => {
+    seen.add(task.id);
+    const isPost = task.kind === "STUDY_POST";
+    if (task.kind === "STUDY_T0") return;
+    if (s.silent && task.kind !== "STUDY_S1") return;
+    if (s.missesLast && isPost && task.occurrence === sessionDays.length) return;
+    if (task.kind === "DIARY" && random() < 0.12) return;
+    const reaction =
+      isPost && task.occurrence > 1
+        ? "none"
+        : (s.reaction ?? (random() < 0.25 ? "short" : "none"));
+    // Une réaction de plus de 72 h ne peut être déclarée qu'au 4e jour.
+    const base =
+      isPost && reaction === "over72h"
+        ? addDays(day0, 4)
+        : isPost || task.kind === "DIARY" || task.kind === "STUDY_S1"
+          ? task.openFrom
+          : task.dueAt;
+    let when = new Date(base.getTime() + between(17, 21) * 3600_000);
+    if (task.closesAt && when >= task.closesAt) when = new Date(task.closesAt.getTime() - 3600_000);
+    if (!past(when) || (withdrawalAt && when > withdrawalAt)) return;
+    await submit(task.id, condition((when.getTime() - day0.getTime()) / 86400_000), reaction, when);
+  };
   for (const [i, offset] of sessionDays.entries()) {
     const date = addDays(day0, offset);
     const recorded = new Date(date.getTime() + 15 * 3600_000);
     if (!past(recorded) || (withdrawalAt && recorded > withdrawalAt)) break;
+    // Le point de décision précède la séance suivante.
+    const check = (await tasks()).find((t) => t.kind === "STUDY_POST" && t.occurrence === i);
+    if (check) await answer(check);
     const { session } = await at(recorded, () =>
       recordTreatmentSession(
         practitionerId,
@@ -432,7 +461,7 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
             fidelity: Object.fromEntries(
               FIDELITY_CHECKLIST.map((item) => [
                 item.id,
-                (i === 2 && item.id === s.fidelityGap) ||
+                (i === 1 && item.id === s.fidelityGap) ||
                 (item.id === "duration_range" && random() < 0.1)
                   ? "non"
                   : "oui",
@@ -453,32 +482,24 @@ async function followPatient(s: Scenario, index: number, practitionerId: string)
   }
 
   // Suivi : les dates des carnets de cycle peuvent bouger, donc relues à chaque pas.
-  const seen = new Set<string>();
   while (sessions.length > 0) {
     const task = (await tasks()).find(
       (t) => !seen.has(t.id) && ["OPEN", "SCHEDULED"].includes(t.status),
     );
     if (!task) break;
-    seen.add(task.id);
-    const isD2 = task.kind === "D2";
-    if (task.kind === "STUDY_T0") continue;
-    if (s.silent && task.kind !== "STUDY_S1") continue;
-    if (s.missesEoc && task.kind === "STUDY_EOC") continue;
-    if (!isD2 && task.kind === "DIARY" && random() < 0.12) continue;
-    const reaction = s.reaction ?? (random() < 0.25 ? "short" : "none");
-    // Une réaction de plus de 72 h ne peut être déclarée qu'au 4e jour.
-    const base =
-      isD2 && reaction === "over72h"
-        ? addDays(day0, 4)
-        : task.kind === "DIARY" || task.kind === "STUDY_S1"
-          ? task.openFrom
-          : task.dueAt;
-    let when = new Date(base.getTime() + between(17, 21) * 3600_000);
-    if (task.closesAt && when >= task.closesAt) when = new Date(task.closesAt.getTime() - 3600_000);
-    if (!past(when) || (withdrawalAt && when > withdrawalAt)) continue;
-    await submit(task.id, condition((when.getTime() - day0.getTime()) / 86400_000), reaction, when);
+    await answer(task);
   }
 
+  // Décision de fin de cure, au point qui suit la dernière séance.
+  const endedAt = new Date(addDays(day0, sessionDays.at(-1)! + 4).getTime() + 12 * 3600_000);
+  if (!s.silent && !s.withdraw && sessions.length === sessionDays.length && past(endedAt))
+    await at(endedAt, () =>
+      endStudyCourse(
+        practitionerId,
+        episodeId,
+        s.evolution === "better" ? "GOAL_REACHED" : s.evolution === "slight" ? "INCOMPLETE" : "RECONSIDER",
+      ),
+    );
   if (s.event && sessions.length > 0) await adverseEvent(s, episodeId, practitionerId, day0, sessions);
   if (s.correction)
     await correction(practitionerId, episodeId, sessions[1], new Date(addDays(day0, 9).getTime()));
@@ -500,7 +521,7 @@ async function adverseEvent(
   sessions: string[],
 ) {
   const alert = await prisma.alert.findFirst({ where: { episodeId, type: "REACTION_OVER_72H" } });
-  const offset = s.event === "serious" ? 24 : s.event === "reaction" ? 1 : 8;
+  const offset = s.event === "serious" ? 12 : s.event === "reaction" ? 1 : 8;
   const input: AdverseEventInput = {
     onsetDate: addDays(day0, offset),
     description:
@@ -515,7 +536,7 @@ async function adverseEvent(
     actionTaken: s.event === "serious" ? "treatment_paused" : "none",
     outcome: "RECOVERED",
     resolvedOn: addDays(day0, offset + (s.event === "serious" ? 9 : 5)),
-    sessionId: sessions[s.event === "serious" ? 3 : s.event === "mild" ? 1 : 0] ?? null,
+    sessionId: sessions[s.event === "serious" ? 2 : s.event === "mild" ? 1 : 0] ?? null,
     alertId: s.event === "reaction" ? (alert?.id ?? null) : null,
   };
   const recorded = addDays(day0, offset + 10);
@@ -554,27 +575,21 @@ async function closeWindows(episodeId: string, indication: StudyIndication) {
     where: { ...pending, openFrom: { lte: realNow } },
     data: { status: "OPEN" },
   });
-  const primary = missed.find((t) => t.kind === indicationDef(indication)!.primary.timepoint);
+  const primary = missed.find((t) => isPrimaryTask(indication, t));
   if (primary)
     await prisma.alert.create({
       data: {
         episodeId,
         type: "INCOMPLETE_STUDY_TIMEPOINT",
         severity: "LOW",
-        detail: "Questionnaire du critère principal non rempli dans sa fenêtre de recueil.",
+        detail: "Mesure du critère principal non remplie dans sa fenêtre de recueil.",
         createdAt: primary.closesAt!,
       },
     });
-  if (missed.some((t) => t.kind === "STUDY_D180")) {
-    const answered = await prisma.formTask.count({
-      where: { episodeId, kind: { in: ["STUDY_EOC", "STUDY_D90"] }, status: "COMPLETED" },
-    });
-    await prisma.studyEnrolment.update({
-      where: { episodeId },
-      data: { status: answered > 0 ? "COMPLETED" : "LOST_TO_FOLLOW_UP" },
-    });
-    await prisma.episode.update({ where: { id: episodeId }, data: { status: "COMPLETED" } });
-  }
+  await prisma.$transaction(async (tx) => {
+    const enrolment = await tx.studyEnrolment.findUniqueOrThrow({ where: { episodeId } });
+    if (enrolment.status === "ENROLLED") await closeFollowUpIfDone(tx, episodeId, realNow);
+  });
 }
 
 const NOT_ENROLLED = [

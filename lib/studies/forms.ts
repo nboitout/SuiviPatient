@@ -1,6 +1,6 @@
 // Composition des questionnaires d'étude à partir des instruments.
 import { instrument, instrumentUsable, usabilityProblems, type UsabilityPolicy } from "../instruments";
-import { FORM_T0, FORMS, type Answers, type FieldDef, type FormDef } from "../questionnaires";
+import { FORM_D2, FORM_T0, FORMS, type Answers, type FieldDef, type FormDef } from "../questionnaires";
 import {
   PELVIS_ROP,
   STUDY_INDICATIONS,
@@ -28,21 +28,6 @@ const TIMEPOINT_TEXT: Record<StudyTimepoint, { title: string; intro: string; est
     title: "Après votre première séance",
     intro: "Quelques questions sur ce que vous pensez des séances.",
     estimated: "≈ 2 minutes",
-  },
-  STUDY_EOC: {
-    title: "Bilan de fin de cure",
-    intro: "Ce questionnaire fait le point à la fin de votre série de séances.",
-    estimated: "≈ 15 minutes",
-  },
-  STUDY_D90: {
-    title: "Bilan à 3 mois",
-    intro: "Ce questionnaire fait le point 3 mois après votre première séance.",
-    estimated: "≈ 10 minutes",
-  },
-  STUDY_D180: {
-    title: "Bilan à 6 mois",
-    intro: "Dernier questionnaire de l’étude, 6 mois après votre première séance.",
-    estimated: "≈ 10 minutes",
   },
 };
 
@@ -113,6 +98,41 @@ export function buildStudyForm(
   );
 }
 
+// Point de décision J3-J4 après chaque séance (livre, chapitre 2, 9.4) : gêne
+// du jour, comme avant la première séance, retour au fonctionnement habituel,
+// et réactions (questions du suivi à 48 h).
+const MAIN_SYMPTOM = instrument("MAIN_SYMPTOM");
+export const POST_SESSION_FORM: FormDef = {
+  ...FORM_D2,
+  kind: "STUDY_POST",
+  version: `${PELVIS_ROP.protocolVersion}/STUDY_POST`,
+  instruments: [{ code: MAIN_SYMPTOM.code, version: MAIN_SYMPTOM.version }],
+  title: "Quelques jours après votre séance",
+  intro: "Comment allez-vous depuis votre dernière séance ? Ce questionnaire prend moins de 2 minutes.",
+  estimated: "≈ 2 minutes",
+  fields: [
+    ...MAIN_SYMPTOM.items.map((f) => ({ ...f, id: `${MAIN_SYMPTOM.code}.${f.id}` })),
+    ...FORM_D2.fields.flatMap((f): FieldDef[] =>
+      f.id === "symptom_change"
+        ? [
+            f,
+            {
+              id: "usual_function",
+              type: "single",
+              label: "Avez-vous retrouvé votre fonctionnement habituel ?",
+              required: true,
+              options: [
+                { value: "oui", label: "Oui" },
+                { value: "en_partie", label: "En partie" },
+                { value: "non", label: "Non" },
+              ],
+            },
+          ]
+        : [f],
+    ),
+  ],
+};
+
 export function buildDiaryForm(
   diaryType: DiaryType,
   position: { occurrence: number; diaryDay: number | null },
@@ -147,6 +167,7 @@ export function resolveTaskForm(
   policy: UsabilityPolicy,
 ): FormDef {
   if (FORMS[task.kind]) return FORMS[task.kind];
+  if (task.kind === "STUDY_POST") return POST_SESSION_FORM;
   if (task.kind === "DIARY" && task.diaryType && Object.hasOwn(DIARY_INSTRUMENT, task.diaryType))
     return buildDiaryForm(task.diaryType as DiaryType, task, policy);
   if (isStudyTimepoint(task.kind) && indication && Object.hasOwn(STUDY_INDICATIONS, indication))

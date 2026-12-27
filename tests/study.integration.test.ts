@@ -36,6 +36,7 @@ const db = new PrismaClient({
 const cli = resolve("node_modules/prisma/build/index.js");
 
 let records: typeof import("../lib/registry-records");
+let studyRecords: typeof import("../lib/studies/records");
 let events: typeof import("../lib/adverse-events");
 let corrections: typeof import("../lib/corrections");
 let withdrawal: typeof import("../lib/studies/withdrawal");
@@ -161,6 +162,7 @@ before(async () => {
   await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
   runPrisma(["migrate", "deploy"]);
   records = await import("../lib/registry-records");
+  studyRecords = await import("../lib/studies/records");
   events = await import("../lib/adverse-events");
   corrections = await import("../lib/corrections");
   withdrawal = await import("../lib/studies/withdrawal");
@@ -275,9 +277,9 @@ test("the first study session needs the baseline questionnaire or a recorded dev
   });
   assert.equal(enrolment.firstSessionOn?.toISOString().slice(0, 10), today);
   assert.ok(enrolment.deviations.some((d) => d.code === "BASELINE_MISSING"));
-  assert.ok(
-    await db.formTask.count({ where: { episodeId: ep.A, kind: "STUDY_EOC" } }),
-    "follow-up scheduled from day 0",
+  assert.equal(
+    await db.formTask.count({ where: { episodeId: ep.A, kind: "STUDY_POST", occurrence: 1 } }),
+    1,
   );
 
   // B: the baseline questionnaire arrives after the session has started.
@@ -299,6 +301,53 @@ test("the first study session needs the baseline questionnaire or a recorded dev
   ).map((d) => d.code);
   assert.ok(codes.includes("BASELINE_AFTER_EXPOSURE"));
   assert.ok(!codes.includes("BASELINE_MISSING"));
+
+  // Each session gets its own check; an unanswered earlier one is dropped.
+  // Beyond three sessions, a deviation is recorded.
+  await records.recordTreatmentSession(investigator, ep.B, studySession({ sessionIndex: 2 }));
+  await records.recordTreatmentSession(investigator, ep.B, studySession({ sessionIndex: 4 }));
+  const checks = await db.formTask.findMany({
+    where: { episodeId: ep.B, kind: "STUDY_POST" },
+    orderBy: { occurrence: "asc" },
+  });
+  assert.deepEqual(
+    checks.map((t) => [t.occurrence, t.status]),
+    [[1, "CANCELLED"], [2, "CANCELLED"], [4, "SCHEDULED"]],
+  );
+  assert.equal(
+    await db.protocolDeviation.count({
+      where: { enrolment: { episodeId: ep.B }, code: "SESSION_OUTSIDE_PLAN" },
+    }),
+    2,
+    "one the same day as the previous session, one beyond the third",
+  );
+});
+
+test("the practitioner ends the course; the follow-up closes after the pending check", async () => {
+  const id = await enrol();
+  await assert.rejects(studyRecords.endStudyCourse(investigator, id, "GOAL_REACHED"), /Aucune séance/);
+  await records.recordTreatmentSession(investigator, id, studySession({ baselineMissingAck: true }));
+  await assert.rejects(studyRecords.endStudyCourse(outsider, id, "GOAL_REACHED"), /accès refusé/);
+  await studyRecords.endStudyCourse(investigator, id, "GOAL_REACHED");
+  const enrolment = () => db.studyEnrolment.findUniqueOrThrow({ where: { episodeId: id } });
+  assert.equal((await enrolment()).status, "ENROLLED");
+  assert.equal((await enrolment()).courseEndReason, "GOAL_REACHED");
+  await assert.rejects(
+    records.recordTreatmentSession(investigator, id, studySession({ sessionIndex: 2 })),
+    /cure de l’étude est terminée/,
+  );
+  assert.equal(await db.treatmentSession.count({ where: { episodeId: id } }), 1);
+  await db.formTask.updateMany({ where: { episodeId: id }, data: { status: "EXPIRED" } });
+  await db.formTask.updateMany({
+    where: { episodeId: id, kind: "STUDY_POST" },
+    data: { status: "COMPLETED" },
+  });
+  await jobs.runTick(new Date());
+  assert.equal((await enrolment()).status, "COMPLETED");
+  // Leave the later counts unchanged.
+  await db.protocolDeviation.deleteMany({ where: { enrolment: { episodeId: id } } });
+  await db.screeningLogEntry.deleteMany({ where: { enrolment: { episodeId: id } } });
+  await db.studyEnrolment.delete({ where: { episodeId: id } });
 });
 
 test("another practitioner cannot reach a study episode", async () => {

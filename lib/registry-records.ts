@@ -13,6 +13,7 @@ import type { EnrolmentInput } from "./studies/enrolment";
 import { coreAdherence, PELVIS_ROP } from "./studies/pelvis-rop";
 import {
   createEnrolment,
+  planPostSession,
   requireInvestigator,
   startStudyTreatment,
 } from "./studies/records";
@@ -337,6 +338,7 @@ export async function recordTreatmentSession(
         now: new Date(),
       });
     }
+    if (enrolment) await planPostSession(tx, { episodeId, session, now: new Date() });
     await tx.auditLog.create({
       data: {
         userId: practitionerId,
