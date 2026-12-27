@@ -276,8 +276,12 @@ test("the first study session needs the baseline questionnaire or a recorded dev
   assert.equal(enrolment.firstSessionOn?.toISOString().slice(0, 10), today);
   assert.ok(enrolment.deviations.some((d) => d.code === "BASELINE_MISSING"));
   assert.ok(
-    await db.formTask.count({ where: { episodeId: ep.A, kind: "STUDY_EOC" } }),
+    await db.formTask.count({ where: { episodeId: ep.A, kind: "STUDY_MAIN" } }),
     "follow-up scheduled from day 0",
+  );
+  assert.equal(
+    await db.formTask.count({ where: { episodeId: ep.A, kind: "STUDY_POST", occurrence: 1 } }),
+    1,
   );
 
   // B: the baseline questionnaire arrives after the session has started.
@@ -299,6 +303,25 @@ test("the first study session needs the baseline questionnaire or a recorded dev
   ).map((d) => d.code);
   assert.ok(codes.includes("BASELINE_AFTER_EXPOSURE"));
   assert.ok(!codes.includes("BASELINE_MISSING"));
+
+  // Each session gets its own check; an unanswered earlier one is dropped.
+  // Beyond three sessions, a deviation is recorded.
+  await records.recordTreatmentSession(investigator, ep.B, studySession({ sessionIndex: 2 }));
+  await records.recordTreatmentSession(investigator, ep.B, studySession({ sessionIndex: 4 }));
+  const checks = await db.formTask.findMany({
+    where: { episodeId: ep.B, kind: "STUDY_POST" },
+    orderBy: { occurrence: "asc" },
+  });
+  assert.deepEqual(
+    checks.map((t) => [t.occurrence, t.status]),
+    [[1, "CANCELLED"], [2, "CANCELLED"], [4, "SCHEDULED"]],
+  );
+  assert.equal(
+    await db.protocolDeviation.count({
+      where: { enrolment: { episodeId: ep.B }, code: "SESSION_OUTSIDE_PLAN" },
+    }),
+    1,
+  );
 });
 
 test("another practitioner cannot reach a study episode", async () => {

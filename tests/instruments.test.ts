@@ -78,7 +78,7 @@ test("licensed instruments without verified text are refused in production", () 
 
 test("composed study forms prefix item ids and keep the safety screen first", () => {
   for (const indication of Object.keys(STUDY_INDICATIONS) as StudyIndication[]) {
-    for (const timepoint of ["STUDY_T0", "STUDY_S1", "STUDY_EOC", "STUDY_D90", "STUDY_D180"] as const) {
+    for (const timepoint of ["STUDY_T0", "STUDY_S1", "STUDY_MAIN", "STUDY_FINAL"] as const) {
       const form = buildStudyForm(indication, timepoint, DEV);
       const ids = form.fields.map((f) => f.id);
       assert.equal(new Set(ids).size, ids.length, `${indication} ${timepoint}`);
@@ -91,8 +91,27 @@ test("composed study forms prefix item ids and keep the safety screen first", ()
   }
 });
 
+test("three weeks after session 1, no question reaches back before it", () => {
+  for (const [indication, def] of Object.entries(STUDY_INDICATIONS))
+    for (const code of def.instruments.STUDY_MAIN)
+      assert.ok(
+        !/mois|4 dernières semaines|règles/.test(instrument(code).recallPeriod),
+        `${indication} ${code}`,
+      );
+});
+
+test("the check after each session asks about usual function", () => {
+  const form = resolveTaskForm(
+    { kind: "STUDY_POST", occurrence: 2, diaryType: null, diaryDay: null },
+    "OAB",
+    PRODUCTION_POLICY,
+  );
+  assert.equal(form.kind, "STUDY_POST");
+  assert.deepEqual(form.fields.slice(0, 2).map((f) => f.id), ["symptom_change", "usual_function"]);
+});
+
 test("scores are computed per instrument from prefixed answers", () => {
-  const form = buildStudyForm("MALE_LUTS_CPPS", "STUDY_EOC", DEV);
+  const form = buildStudyForm("MALE_LUTS_CPPS", "STUDY_FINAL", DEV);
   const answers: Record<string, string | number> = {};
   for (let i = 1; i <= 7; i++) answers[`IPSS.q${i}`] = "1";
   answers["IPSS.qol"] = "2";

@@ -9,6 +9,7 @@ import {
   buildStudyForm,
   FormUnavailableError,
   isStudyTimepoint,
+  POST_SESSION_FORM,
 } from "@/lib/studies/forms";
 import { STUDY_INDICATIONS, type DiaryType, type StudyIndication } from "@/lib/studies/pelvis-rop";
 import { FORM_KIND_LABELS } from "@/lib/episodes";
@@ -29,7 +30,7 @@ const DIARIES: { type: DiaryType; label: string }[] = [
   { type: "STOOL", label: "Carnet des selles" },
   { type: "CYCLE", label: "Carnet de cycle" },
 ];
-const TIMEPOINTS = ["STUDY_T0", "STUDY_S1", "STUDY_EOC", "STUDY_D90", "STUDY_D180"] as const;
+const TIMEPOINTS = ["STUDY_T0", "STUDY_S1", "STUDY_POST", "STUDY_MAIN", "STUDY_FINAL"] as const;
 
 // Questionnaires de l'étude : affichés au public seulement s'ils sont
 // utilisables (licence obtenue et texte officiel vérifié). Un compte connecté
@@ -43,6 +44,8 @@ function studyPreview(
   key: string;
   form: FormDef | null;
 } | null {
+  if (params.temps === "STUDY_POST")
+    return { key: "STUDY_POST", form: POST_SESSION_FORM };
   try {
     if (params.carnet && DIARIES.some((d) => d.type === params.carnet))
       return {

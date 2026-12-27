@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "./db";
+import { PELVIS_ROP } from "./studies/pelvis-rop";
 import { hashToken } from "./tokens";
 
 export { currentOpenTask, nextUpcomingTask } from "./studies/schedule";
@@ -70,7 +71,11 @@ export const FORM_KIND_LABELS: Record<string, string> = {
   D7: "Suivi J7",
   D21: "Bilan 3 semaines (J21)",
   STUDY_T0: "Questionnaire initial de l’étude",
-  STUDY_S1: "Après la séance 1",
+  STUDY_S1: "Attentes après la séance 1",
+  STUDY_POST: "Point 3 à 4 jours après la séance",
+  STUDY_MAIN: `Bilan principal (J${PELVIS_ROP.mainDay})`,
+  STUDY_FINAL: `Dernier bilan (J${PELVIS_ROP.finalDay})`,
+  // Calendrier d'étude 0.1 (anciens suivis).
   STUDY_EOC: "Bilan de fin de cure",
   STUDY_D90: "Bilan à 3 mois",
   STUDY_D180: "Bilan à 6 mois",
@@ -89,6 +94,8 @@ export function taskLabel(task: {
   diaryType?: string | null;
   diaryDay?: number | null;
 }): string {
+  if (task.kind === "STUDY_POST")
+    return `${FORM_KIND_LABELS.STUDY_POST} ${task.occurrence ?? 1}`;
   if (task.kind !== "DIARY") return FORM_KIND_LABELS[task.kind] ?? task.kind;
   const base = DIARY_LABELS[task.diaryType ?? ""] ?? "Carnet";
   if (task.diaryType === "BLADDER") return `${base}, jour ${task.diaryDay ?? 1}`;

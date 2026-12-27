@@ -33,8 +33,8 @@ const c = (name: string, type: ColumnType, description: string, values?: string)
 const SUBJECT = c("subject_ref", "code", "Identifiant de recherche du sujet (PR-xxxxxx).");
 const DAY = "Jour d’étude : jours écoulés depuis le jour 0 du sujet (négatif avant).";
 const TASK = [
-  c("task_kind", "code", "Temps de mesure ou carnet.", "STUDY_T0, STUDY_S1, STUDY_EOC, STUDY_D90, STUDY_D180, DIARY, T0, D2, D21"),
-  c("occurrence", "integer", "Rang du recueil répété (carnets) ; 1 sinon."),
+  c("task_kind", "code", "Temps de mesure ou carnet.", "STUDY_T0, STUDY_S1, STUDY_POST, STUDY_MAIN, STUDY_FINAL, DIARY, T0, D2, D21"),
+  c("occurrence", "integer", "Rang du recueil répété (carnets), ou numéro de la séance pour STUDY_POST ; 1 sinon."),
   c("diary_type", "code", "Type de carnet.", "BLADDER, STOOL, CYCLE"),
   c("diary_day", "integer", "Jour du carnet mictionnel (1 à 3)."),
 ];
@@ -210,7 +210,7 @@ export const TABLES = {
     description: "Écarts au protocole détectés par l’application.",
     columns: [
       SUBJECT,
-      c("code", "code", "Écart.", "BASELINE_MISSING, BASELINE_AFTER_EXPOSURE, BASELINE_DIARY_INCOMPLETE, FIRST_SESSION_LATE, FIDELITY_CORE_INCOMPLETE"),
+      c("code", "code", "Écart.", "BASELINE_MISSING, BASELINE_AFTER_EXPOSURE, BASELINE_DIARY_INCOMPLETE, FIRST_SESSION_LATE, SESSION_OUTSIDE_PLAN, FIDELITY_CORE_INCOMPLETE"),
       c("session_index", "integer", "Séance concernée."),
       c("detected_day", "integer", `Détection. ${DAY}`),
     ],

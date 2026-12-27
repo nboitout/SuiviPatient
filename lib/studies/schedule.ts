@@ -3,8 +3,9 @@
 // Deux étapes :
 // 1. à l'inclusion (avant tout traitement) : questionnaire initial et carnets
 //    de référence ;
-// 2. à la première séance (jour 0) : questionnaire après séance 1, contrôle de
-//    tolérance J2, fin de cure, J90, J180, carnets de suivi et cycles.
+// 2. à la première séance (jour 0) : questionnaire après séance 1, bilan
+//    principal, dernier bilan, carnets de suivi et premières règles.
+// S'y ajoute, à chaque séance, un point de décision quelques jours plus tard.
 // Toutes les échéances sont des multiples de jours à partir de minuit UTC de
 // la date civile de référence.
 
@@ -17,9 +18,9 @@ export type ScheduledKind =
   | "D21"
   | "STUDY_T0"
   | "STUDY_S1"
-  | "STUDY_EOC"
-  | "STUDY_D90"
-  | "STUDY_D180"
+  | "STUDY_POST"
+  | "STUDY_MAIN"
+  | "STUDY_FINAL"
   | "DIARY";
 
 export interface TaskSpec {
@@ -54,8 +55,12 @@ function windowed(
   };
 }
 
-export function eocDay(): number {
-  return PELVIS_ROP.courseWeeks * 7;
+// Point de décision après une séance ; son rang est celui de la séance.
+export function postSessionTask(performedAt: Date, sessionIndex: number): TaskSpec {
+  return {
+    ...windowed("STUDY_POST", performedAt, PELVIS_ROP.postSessionDay, "STUDY_POST"),
+    occurrence: sessionIndex,
+  };
 }
 
 // Étape 1 : à l'inclusion. `now` est l'instant de création de l'épisode.
@@ -132,35 +137,36 @@ export function treatmentTasks(
   cycle: { anchor: Date; lengthDays: number } | null,
 ): TaskSpec[] {
   const def = STUDY_INDICATIONS[indication];
-  const eoc = eocDay();
-  const tasks: TaskSpec[] = [
-    windowed("STUDY_S1", day0, 0, "STUDY_S1"),
-    windowed("D2", day0, 2, "D2"),
-    windowed("STUDY_EOC", day0, eoc, "STUDY_EOC"),
-    windowed("STUDY_D90", day0, 90, "STUDY_D90"),
-    windowed("STUDY_D180", day0, 180, "STUDY_D180"),
-  ];
-  const eocClose = tasks[2].closesAt;
+  const { mainDay, finalDay } = PELVIS_ROP;
+  const main = windowed("STUDY_MAIN", day0, mainDay, "STUDY_MAIN");
+  const final = windowed("STUDY_FINAL", day0, finalDay, "STUDY_FINAL");
+  const tasks: TaskSpec[] = [windowed("STUDY_S1", day0, 0, "STUDY_S1"), main, final];
   if (def.diaries.includes("BLADDER")) {
     const days = PELVIS_ROP.bladderDiaryDays;
-    for (let d = 1; d <= days; d++) {
-      const openDay = eoc - days - 1 + d;
-      tasks.push({
-        kind: "DIARY",
-        occurrence: BLADDER_BASELINE_OCCURRENCES.length + d,
-        diaryType: "BLADDER",
-        diaryDay: d,
-        openFrom: addDays(day0, openDay),
-        dueAt: addDays(day0, openDay + 1),
-        closesAt: eocClose,
-      });
-    }
+    // Trois jours avant chaque bilan.
+    [
+      { day: mainDay, closesAt: main.closesAt },
+      { day: finalDay, closesAt: final.closesAt },
+    ].forEach(({ day, closesAt }, i) => {
+      for (let d = 1; d <= days; d++) {
+        const openDay = day - days - 1 + d;
+        tasks.push({
+          kind: "DIARY",
+          occurrence: BLADDER_BASELINE_OCCURRENCES.length + i * days + d,
+          diaryType: "BLADDER",
+          diaryDay: d,
+          openFrom: addDays(day0, openDay),
+          dueAt: addDays(day0, openDay + 1),
+          closesAt,
+        });
+      }
+    });
   }
   if (def.diaries.includes("STOOL")) {
+    // Chaque semaine jusqu'au bilan principal, puis au dernier bilan.
     const weeks = [
-      ...Array.from({ length: PELVIS_ROP.courseWeeks }, (_, i) => 7 * (i + 1)),
-      91,
-      181,
+      ...Array.from({ length: Math.floor(mainDay / 7) }, (_, i) => 7 * (i + 1)),
+      finalDay,
     ];
     weeks.forEach((day, i) => {
       tasks.push({
@@ -182,18 +188,38 @@ export function treatmentTasks(
   return tasks;
 }
 
-// Présentation au patient : une tâche à la fois, la plus prioritaire.
+// Devenir du suivi d'étude : null tant qu'un recueil est encore attendu.
+// Les genres du calendrier 0.1 restent lus pour les anciens suivis.
+const FINAL_KINDS = ["STUDY_FINAL", "STUDY_D180"];
+const OUTCOME_KINDS = ["STUDY_MAIN", "STUDY_EOC", "STUDY_D90", ...FINAL_KINDS];
+
+export function followUpOutcome(
+  tasks: { kind: string; status: string }[],
+): "COMPLETED" | "LOST_TO_FOLLOW_UP" | null {
+  const ended = tasks.some(
+    (t) => FINAL_KINDS.includes(t.kind) && ["COMPLETED", "EXPIRED"].includes(t.status),
+  );
+  // Un questionnaire initial manqué reste ouvert sans date limite.
+  const awaited = tasks.some(
+    (t) => t.kind !== "STUDY_T0" && ["OPEN", "SCHEDULED"].includes(t.status),
+  );
+  if (!ended || awaited) return null;
+  return tasks.some((t) => OUTCOME_KINDS.includes(t.kind) && t.status === "COMPLETED")
+    ? "COMPLETED"
+    : "LOST_TO_FOLLOW_UP";
+}
+
+// Présentation au patient : une tâche à la fois, la plus prioritaire. Après
+// les questionnaires liés aux séances, celle dont la fenêtre se ferme en
+// premier : des règles tardives ne doivent pas retenir un bilan.
 const KIND_ORDER: Record<string, number> = {
   T0: 0,
   STUDY_T0: 0,
   STUDY_S1: 1,
   D2: 2,
-  DIARY: 3,
-  D21: 4,
-  STUDY_EOC: 4,
-  STUDY_D90: 5,
-  STUDY_D180: 6,
+  STUDY_POST: 2,
 };
+const OTHER_KINDS = 3;
 
 export interface TaskLike {
   id: string;
@@ -205,9 +231,12 @@ export interface TaskLike {
   closesAt?: Date | null;
 }
 
+const closing = (t: TaskLike) => t.closesAt?.getTime() ?? Number.MAX_SAFE_INTEGER;
+
 function byPriority(a: TaskLike, b: TaskLike) {
   return (
-    (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) ||
+    (KIND_ORDER[a.kind] ?? OTHER_KINDS) - (KIND_ORDER[b.kind] ?? OTHER_KINDS) ||
+    closing(a) - closing(b) ||
     a.dueAt.getTime() - b.dueAt.getTime() ||
     (a.occurrence ?? 1) - (b.occurrence ?? 1)
   );

@@ -134,3 +134,14 @@ décision prise.
   - Corrigé : les actions d’étude apparaissaient en codes bruts dans
     l’activité récente de l’administration ; elles ont maintenant un libellé.
   - À décider : construction de production avec Turbopack dans ce dossier.
+
+## 27 décembre 2026 : calendrier d’étude raccourci (calendrier-0.2)
+
+- Motif : le chapitre 2 du livre (sections 2.2 et 9) décrit une à trois séances et
+  une décision 3 à 4 jours après chacune. Bilan principal à J21, dernier bilan à J42 ;
+  bilans à 3 et 6 mois supprimés. Dates à confirmer avant toute inclusion réelle.
+- Automatique : 67 tests unitaires, 20 tests d’intégration, 7 tests d’accès, sans échec.
+- À l’écran, sur l’étude fictive : chronologie d’un suivi terminé (points après chaque
+  séance, bilans à J21 et J42), aperçu du point après séance et du bilan principal.
+- Limite : les suivis fictifs inclus avec l’ancien calendrier gardent leurs échéances,
+  mais leurs anciens bilans ne peuvent plus être remplis.

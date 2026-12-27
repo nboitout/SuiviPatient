@@ -6,7 +6,15 @@ import { prisma } from "../db";
 import { RegistryValidationError } from "../registry";
 import { PELVIS_ROP, STUDY_INDICATIONS, type StudyIndication } from "./pelvis-rop";
 import type { EnrolmentInput, ScreeningInput } from "./enrolment";
-import { enrolmentTasks, treatmentTasks, cycleStarts, cycleTask, type TaskSpec } from "./schedule";
+import {
+  cycleStarts,
+  cycleTask,
+  enrolmentTasks,
+  followUpOutcome,
+  postSessionTask,
+  treatmentTasks,
+  type TaskSpec,
+} from "./schedule";
 import { civilDate } from "./time";
 
 type Tx = Prisma.TransactionClient;
@@ -243,6 +251,59 @@ export async function startStudyTreatment(
       taskData(args.episodeId, s, args.now),
     ),
   });
+}
+
+// Après chaque séance d'étude : écart si elle sort du plan (nombre ou délai),
+// et point de décision. Un point précédent resté sans réponse est annulé : la
+// réponse porterait sur deux séances à la fois.
+export async function planPostSession(
+  tx: Tx,
+  args: {
+    episodeId: string;
+    session: { id: string; sessionIndex: number; performedAt: Date };
+    now: Date;
+  },
+) {
+  const enrolment = await tx.studyEnrolment.findUnique({ where: { episodeId: args.episodeId } });
+  if (!enrolment?.firstSessionOn) return;
+  const { id, sessionIndex, performedAt } = args.session;
+  const day = Math.round((performedAt.getTime() - enrolment.firstSessionOn.getTime()) / 86400000);
+  if (sessionIndex > PELVIS_ROP.maxSessions || day > PELVIS_ROP.courseDays)
+    await tx.protocolDeviation.create({
+      data: {
+        enrolmentId: enrolment.id,
+        sessionId: id,
+        code: "SESSION_OUTSIDE_PLAN",
+        detail: `séance ${sessionIndex}, J${day}`,
+      },
+    });
+  if (enrolment.status !== "ENROLLED") return;
+  await tx.formTask.updateMany({
+    where: {
+      episodeId: args.episodeId,
+      kind: "STUDY_POST",
+      occurrence: { lt: sessionIndex },
+      status: { in: ["OPEN", "SCHEDULED"] },
+      response: null,
+    },
+    data: { status: "CANCELLED" },
+  });
+  await tx.formTask.create({
+    data: taskData(args.episodeId, postSessionTask(performedAt, sessionIndex), args.now),
+  });
+}
+
+// Clôt le suivi d'étude dès qu'aucun recueil n'est plus attendu.
+export async function closeFollowUpIfDone(tx: Tx, episodeId: string): Promise<boolean> {
+  const tasks = await tx.formTask.findMany({
+    where: { episodeId },
+    select: { kind: true, status: true },
+  });
+  const outcome = followUpOutcome(tasks);
+  if (!outcome) return false;
+  await tx.studyEnrolment.update({ where: { episodeId }, data: { status: outcome } });
+  await tx.episode.update({ where: { id: episodeId }, data: { status: "COMPLETED" } });
+  return true;
 }
 
 // La patiente indique la date réelle de début des règles : les cycles

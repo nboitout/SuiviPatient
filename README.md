@@ -183,7 +183,7 @@ valeurs encore à arbitrer sont listées dans `/admin/etudes`.
   SHA-256 de l’export.
 - **Tâches planifiées** : `POST /api/jobs/tick` avec `Authorization: Bearer <secret>`
   (`JOBS_SECRET` ou `CRON_SECRET`), au moins une fois par jour (ouverture et expiration
-  des questionnaires, rappels, clôture des suivis à J180). Sur Vercel, la planification
+  des questionnaires, rappels, clôture des suivis après le dernier bilan). Sur Vercel, la planification
   `jobs-tick` de `vercel.json` l’appelle chaque jour à 8 h (heure de Paris) ; ailleurs,
   tout planificateur peut appeler la route.
 - **Export de recherche** : réservé au rôle gestionnaire de données
