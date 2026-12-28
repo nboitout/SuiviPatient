@@ -117,11 +117,11 @@ l'export, réservées à une autorisation écrite).
 
 ## Étude fictive pour une démonstration
 
-`npm run demo-study -- load` ajoute 4 praticiens et 80 patients fictifs : 32 dans
-l'étude (inclusions, séances, questionnaires remplis ou manqués, événements
-indésirables, retraits) et 48 en suivi courant, pour les résultats de la communauté.
-Une étude fictive chargée avant l'ajout des tableaux de bord doit être supprimée puis
-rechargée pour les obtenir. Tout est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
+`npm run demo-study -- load` ajoute 4 praticiens et plus de 400 patients fictifs : environ
+150 dans l'étude (inclusions, séances, questionnaires remplis ou manqués,
+événements indésirables, retraits) et le reste en suivi courant, pour les résultats de
+la communauté. Chaque motif réunit assez de réponses pour que tous les graphiques
+s'affichent. Comptez quelques minutes sur une base distante. Tout est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
 Les évolutions sont écrites à la main ou tirées au hasard ; elles ne disent rien de l'effet de la méthode.
 
 Depuis votre machine, avec la même variable `DATABASE_URL` que pour créer les comptes :
@@ -129,6 +129,7 @@ Depuis votre machine, avec la même variable `DATABASE_URL` que pour créer les 
 ```powershell
 $env:DATABASE_URL = "<url non poolée de la base>"
 npm run demo-study -- load      # affiche les adresses et un mot de passe aléatoire
+npm run demo-study -- reload    # si une étude fictive est déjà chargée : la remplace
 npm run demo-study -- remove    # supprime tout ce qui a été ajouté
 Remove-Item Env:DATABASE_URL
 ```

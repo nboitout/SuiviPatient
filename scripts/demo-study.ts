@@ -1,7 +1,8 @@
 // Étude PELVIS-ROP fictive, pour montrer l'application sans patient réel.
 //
-//   npm run demo-study -- load     charge 4 praticiens, 32 patients fictifs dans
-//                                  l'étude et 48 hors étude (suivi courant)
+//   npm run demo-study -- load     charge 4 praticiens et leurs patients fictifs,
+//                                  dans l'étude et hors étude (suivi courant)
+//   npm run demo-study -- reload   supprime puis recharge
 //   npm run demo-study -- remove   supprime tout ce que « load » a créé
 //
 // Les données passent par les fonctions de l'application (inclusion, séances,
@@ -10,7 +11,8 @@
 // Refusé si l'étude contient déjà une inclusion qui n'est pas de démonstration.
 
 import bcrypt from "bcryptjs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { recordAdverseEvent, type AdverseEventInput } from "../lib/adverse-events";
 import { evaluate } from "../lib/alerts";
@@ -604,12 +606,14 @@ async function closeWindows(episodeId: string, indication: StudyIndication) {
 // ---------- Suivi courant, hors étude ----------
 
 const ROUTINE_INDICATIONS = [
-  ["douleur_mobilite", 14],
-  ["stress_anxiete", 11],
+  ["douleur_mobilite", 12],
+  ["stress_anxiete", 10],
   ["sommeil", 9],
-  ["digestif", 7],
-  ["pelvien_urogenital", 4],
-  ["fatigue", 3],
+  ["digestif", 9],
+  ["pelvien_urogenital", 8],
+  ["fatigue", 8],
+  ["post_trauma_chirurgie", 8],
+  ["autre", 8],
 ] as const;
 // Tirées au hasard, sans lien avec le motif : aucun effet n'est simulé.
 const ROUTINE_CHANGES = [
@@ -629,15 +633,49 @@ const ROUTINE_DROP: Record<(typeof ROUTINE_CHANGES)[number], number> = {
   un_peu_pire: -1,
 };
 
+type RoutineAnswers = Record<"T0" | "D2" | "D21", Answers>;
+
+function routineAnswers(indication: string): RoutineAnswers {
+  const intensity = 5 + Math.floor(random() * 4);
+  const change = ROUTINE_CHANGES[Math.floor(random() * ROUTINE_CHANGES.length)];
+  const reaction = random() < 0.25;
+  return {
+    T0: {
+      main_reason: indication,
+      symptom_duration: "3_12m",
+      symptom_intensity: intensity,
+      daily_limitation: intensity - 1,
+      sleep: 5,
+      energy: 5,
+      stress: 5,
+      medical_followup: "oui",
+      safety_screen: ["aucun"],
+    },
+    D2: {
+      symptom_change: change === "beaucoup_mieux" ? "mieux" : change === "mieux" ? "un_peu_mieux" : "inchange",
+      reactions: reaction ? ["fatigue"] : ["aucune"],
+      ...(reaction ? { reaction_intensity: 3, reaction_over_72h: "non" } : {}),
+      medical_advice_needed: "non",
+    },
+    D21: {
+      global_change: change,
+      symptom_intensity: intensity - ROUTINE_DROP[change],
+      daily_limitation: Math.max(0, intensity - 1 - ROUTINE_DROP[change]),
+      sleep: 6,
+      energy: 6,
+      stress: 5,
+      benefit_duration: ROUTINE_DROP[change] > 0 ? "gt1sem" : "aucun",
+    },
+  };
+}
+
 async function routinePatient(
   indication: string,
   index: number,
   practitionerId: string,
 ) {
-  // Un suivi tous les 4 jours ; les plus récents n'ont pas encore leur bilan.
-  const start = new Date(addDays(civilDate(realNow), -(1 + index * 4)).getTime() + 10 * 3600_000);
-  const intensity = 5 + Math.floor(random() * 4);
-  const change = ROUTINE_CHANGES[Math.floor(random() * ROUTINE_CHANGES.length)];
+  // Un suivi tous les 3 jours ; les plus récents n'ont pas encore leur bilan.
+  const start = new Date(addDays(civilDate(realNow), -(1 + index * 3)).getTime() + 10 * 3600_000);
   const form = new FormData();
   for (const [key, value] of Object.entries({
     mainIndication: indication,
@@ -680,35 +718,7 @@ async function routinePatient(
     })),
   });
 
-  const reaction = index % 4 === 1;
-  const answers: Record<"T0" | "D2" | "D21", Answers> = {
-    T0: {
-      main_reason: indication,
-      symptom_duration: "3_12m",
-      symptom_intensity: intensity,
-      daily_limitation: intensity - 1,
-      sleep: 5,
-      energy: 5,
-      stress: 5,
-      medical_followup: "oui",
-      safety_screen: ["aucun"],
-    },
-    D2: {
-      symptom_change: change === "beaucoup_mieux" ? "mieux" : change === "mieux" ? "un_peu_mieux" : "inchange",
-      reactions: reaction ? ["fatigue"] : ["aucune"],
-      ...(reaction ? { reaction_intensity: 3, reaction_over_72h: "non" } : {}),
-      medical_advice_needed: "non",
-    },
-    D21: {
-      global_change: change,
-      symptom_intensity: intensity - ROUTINE_DROP[change],
-      daily_limitation: Math.max(0, intensity - 1 - ROUTINE_DROP[change]),
-      sleep: 6,
-      energy: 6,
-      stress: 5,
-      benefit_duration: ROUTINE_DROP[change] > 0 ? "gt1sem" : "aucun",
-    },
-  };
+  const answers = routineAnswers(indication);
   // Même calendrier que scheduleFollowUps (lib/episodes.ts), sans rappel.
   await prisma.formTask.createMany({
     data: [
@@ -740,6 +750,167 @@ async function routinePatient(
     if (kind === "D21")
       await prisma.episode.update({ where: { id: episode.id }, data: { status: "COMPLETED" } });
   }
+}
+
+// ---------- Copies ----------
+
+// Des dossiers tirés au hasard sont recopiés chez les praticiens : assez de patients
+// pour remplir tous les graphiques, sans rejouer chaque visite sur une base
+// distante (environ 200 requêtes par patient de l'étude). Les cas uniques
+// (événement indésirable, retrait, correction) ne sont pas recopiés.
+async function copyToOtherPractitioners(practitioners: string[]) {
+  const sources = await prisma.episode.findMany({
+    where: {
+      practitionerId: { in: practitioners },
+      adverseEvents: { none: {} },
+      dataCorrections: { none: {} },
+      OR: [{ enrolment: null }, { enrolment: { status: { not: "WITHDRAWN" } } }],
+    },
+    orderBy: { patient: { code: "asc" } },
+    include: {
+      patient: true,
+      consents: true,
+      alerts: true,
+      formTasks: { include: { response: { include: { scores: true } } } },
+      treatmentSessions: { include: { zones: true } },
+      enrolment: { include: { deviations: true, screeningEntry: true } },
+    },
+  });
+  const [profiles, certifications] = await Promise.all([
+    prisma.practitionerProfileVersion.findMany({ where: { practitionerId: { in: practitioners } } }),
+    prisma.certificationEvent.findMany({ where: { practitionerId: { in: practitioners } } }),
+  ]);
+  const rows = {
+    patients: [] as Prisma.PatientCreateManyInput[],
+    episodes: [] as Prisma.EpisodeCreateManyInput[],
+    consents: [] as Prisma.ConsentRecordCreateManyInput[],
+    alerts: [] as Prisma.AlertCreateManyInput[],
+    tasks: [] as Prisma.FormTaskCreateManyInput[],
+    responses: [] as Prisma.QuestionnaireResponseCreateManyInput[],
+    scores: [] as Prisma.InstrumentScoreCreateManyInput[],
+    sessions: [] as Prisma.TreatmentSessionCreateManyInput[],
+    zones: [] as Prisma.SessionZoneTreatmentCreateManyInput[],
+    enrolments: [] as Prisma.StudyEnrolmentCreateManyInput[],
+    deviations: [] as Prisma.ProtocolDeviationCreateManyInput[],
+    screening: [] as Prisma.ScreeningLogEntryCreateManyInput[],
+  };
+  const next = { study: SCENARIOS.length, routine: await prisma.episode.count({
+    where: { practitionerId: { in: practitioners }, enrolment: null },
+  }) };
+  const number = (n: number) => String(n).padStart(3, "0");
+
+  // Un tirage par dossier, pour que les praticiens n'aient pas les mêmes totaux.
+  const kept = (study: boolean, shift: number) =>
+    study ? random() < 0.8 : shift < practitioners.length && random() < 0.95;
+
+  for (let shift = 1; shift <= 6; shift++)
+    for (const source of sources) {
+      if (!kept(source.enrolment !== null, shift)) continue;
+      const {
+        patient, consents, alerts, formTasks, treatmentSessions, enrolment, ...episode
+      } = source;
+      const owner =
+        practitioners[(practitioners.indexOf(source.practitionerId) + shift) % practitioners.length];
+      const patientId = randomUUID();
+      const episodeId = randomUUID();
+      const n = enrolment ? ++next.study : ++next.routine;
+      rows.patients.push({
+        ...patient,
+        id: patientId,
+        practitionerId: owner,
+        code: enrolment ? `DEMO-${number(n)}` : `DEMO-C${number(n)}`,
+      });
+      rows.episodes.push({
+        ...episode,
+        id: episodeId,
+        patientId,
+        practitionerId: owner,
+        // Aucun lien patient ne mène à une copie.
+        tokenHash: randomBytes(32).toString("hex"),
+      });
+      rows.consents.push(...consents.map((c) => ({ ...c, id: randomUUID(), episodeId })));
+      rows.alerts.push(
+        ...alerts.map((a) => ({
+          ...a,
+          id: randomUUID(),
+          episodeId,
+          reviewerId: a.reviewerId && owner,
+        })),
+      );
+      // Hors étude, les réponses sont tirées à nouveau.
+      const redrawn = enrolment ? null : routineAnswers(episode.mainIndication);
+      for (const { response, ...task } of formTasks) {
+        const formTaskId = randomUUID();
+        rows.tasks.push({ ...task, id: formTaskId, episodeId });
+        if (!response) continue;
+        const { scores, ...answers } = response;
+        const responseId = randomUUID();
+        rows.responses.push({
+          ...answers,
+          ...(redrawn && { answers: JSON.stringify(redrawn[task.kind as keyof RoutineAnswers]) }),
+          id: responseId,
+          episodeId,
+          formTaskId,
+        });
+        rows.scores.push(...scores.map((score) => ({ ...score, id: randomUUID(), responseId })));
+      }
+      const sessionIds = new Map<string, string>();
+      for (const { zones: treated, ...session } of treatmentSessions) {
+        const sessionId = randomUUID();
+        sessionIds.set(session.id, sessionId);
+        rows.sessions.push({
+          ...session,
+          id: sessionId,
+          episodeId,
+          practitionerId: owner,
+          practitionerProfileVersionId: profiles.find((p) => p.practitionerId === owner)!.id,
+          certificationEventId: certifications.find((c) => c.practitionerId === owner)!.id,
+          practitionerSnapshot: session.practitionerSnapshot ?? undefined,
+          fidelity: session.fidelity ?? undefined,
+        });
+        rows.zones.push(...treated.map((z) => ({ ...z, id: randomUUID(), sessionId })));
+      }
+      if (!enrolment) continue;
+      const { deviations, screeningEntry, ...inclusion } = enrolment;
+      const enrolmentId = randomUUID();
+      rows.enrolments.push({
+        ...inclusion,
+        id: enrolmentId,
+        episodeId,
+        subjectRef: `${DEMO_SUBJECT_PREFIX}${number(n)}`,
+        enrolledById: owner,
+        eligibility: inclusion.eligibility ?? {},
+      });
+      rows.deviations.push(
+        ...deviations.map((d) => ({
+          ...d,
+          id: randomUUID(),
+          enrolmentId,
+          sessionId: d.sessionId && (sessionIds.get(d.sessionId) ?? null),
+        })),
+      );
+      if (screeningEntry)
+        rows.screening.push({ ...screeningEntry, id: randomUUID(), practitionerId: owner, enrolmentId });
+    }
+
+  // Dans l'ordre des clés étrangères ; tout ou rien.
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.patient.createMany({ data: rows.patients });
+      await tx.episode.createMany({ data: rows.episodes });
+      await tx.consentRecord.createMany({ data: rows.consents });
+      await tx.alert.createMany({ data: rows.alerts });
+      await tx.formTask.createMany({ data: rows.tasks });
+      await tx.questionnaireResponse.createMany({ data: rows.responses });
+      await tx.instrumentScore.createMany({ data: rows.scores });
+      await tx.treatmentSession.createMany({ data: rows.sessions });
+      await tx.sessionZoneTreatment.createMany({ data: rows.zones });
+      await tx.studyEnrolment.createMany({ data: rows.enrolments });
+      await tx.protocolDeviation.createMany({ data: rows.deviations });
+      await tx.screeningLogEntry.createMany({ data: rows.screening });
+    },
+    { timeout: 120_000 },
+  );
 }
 
 const NOT_ENROLLED = [
@@ -818,10 +989,10 @@ async function load() {
     await prisma.study.update({ where: { id: study.id }, data: { status: "RECRUITING" } });
     for (const [i, scenario] of SCENARIOS.entries())
       await followPatient(scenario, i, practitioners[i % practitioners.length]);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 40; i++) {
       const [outcome, reasonCode] = NOT_ENROLLED[i % NOT_ENROLLED.length];
       await recordScreening(practitioners[i % practitioners.length], {
-        screenedOn: addDays(civilDate(realNow), -10 - i * 15),
+        screenedOn: addDays(civilDate(realNow), -10 - i * 5),
         studyIndication: SCENARIOS[(i * 5) % SCENARIOS.length].indication,
         outcome,
         reasonCode,
@@ -833,11 +1004,17 @@ async function load() {
     await prisma.study.update({ where: { id: study.id }, data: { status: study.status } });
   }
   const routine = ROUTINE_INDICATIONS.flatMap(([code, n]) => Array<string>(n).fill(code));
-  // Motifs entremêlés dans le temps (17 est premier avec 48).
+  // Motifs entremêlés dans le temps (17 est premier avec leur nombre).
   for (let i = 0; i < routine.length; i++)
     await routinePatient(routine[(i * 17) % routine.length], i, practitioners[i % practitioners.length]);
+  await copyToOtherPractitioners(practitioners);
+  const mine = { practitionerId: { in: practitioners } };
+  const [inStudy, outside] = await Promise.all([
+    prisma.episode.count({ where: { ...mine, enrolment: { isNot: null } } }),
+    prisma.episode.count({ where: { ...mine, enrolment: null } }),
+  ]);
   console.log(
-    `Étude fictive chargée : ${practitioners.length} praticiens, ${SCENARIOS.length} patients dans l’étude et ${routine.length} hors étude.`,
+    `Étude fictive chargée : ${practitioners.length} praticiens, ${inStudy} patients dans l’étude et ${outside} hors étude.`,
   );
   console.log(`Connexion : praticien-a@${DOMAIN} (ou b, c, d), mot de passe ${password}`);
 }
@@ -886,9 +1063,13 @@ async function remove() {
 }
 
 const command = process.argv[2];
-const run = command === "load" ? load : command === "remove" ? remove : null;
+const reload = async () => {
+  await remove();
+  await load();
+};
+const run = { load, reload, remove }[command ?? ""] ?? null;
 if (!run) {
-  console.error("Usage : npm run demo-study -- load | remove");
+  console.error("Usage : npm run demo-study -- load | reload | remove");
   process.exit(1);
 }
 run()
