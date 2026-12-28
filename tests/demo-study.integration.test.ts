@@ -37,7 +37,7 @@ test("the fictional study is labelled, varied and never opens the study", async 
   const enrolments = await db.studyEnrolment.findMany({
     include: { episode: { include: { patient: true } } },
   });
-  assert.equal(enrolments.length, 32);
+  assert.ok(enrolments.length >= 100);
   assert.ok(enrolments.every((e) => e.subjectRef.startsWith("PR-DEMO")));
   assert.ok(enrolments.every((e) => e.episode.patient.code.startsWith("DEMO-")));
   assert.deepEqual([...new Set(enrolments.map((e) => e.status))].sort(), [
@@ -52,12 +52,32 @@ test("the fictional study is labelled, varied and never opens the study", async 
   assert.equal(await db.questionnaireResponse.count({ where: { submittedAt: { gt: new Date() } } }), 0);
   assert.throws(() => demo("load"), /déjà chargée/);
 
+  // Every chart has enough answers to be shown: community, study, practitioner.
+  // Loaded here: lib/db reads its address on import.
+  process.env.DATABASE_URL = env.DATABASE_URL;
+  const { computeNetworkMetrics, MIN_CELL_SIZE } = await import("../lib/aggregate");
+  const { studyResults } = await import("../lib/studies/results");
+  const { practitionerResults } = await import("../lib/practitioner-results");
+  const { prisma } = await import("../lib/db");
+  after(() => prisma.$disconnect());
+  const network = await computeNetworkMetrics();
+  assert.equal(network.outcomeByIndication.length, 8);
+  assert.ok(network.outcomeByIndication.every((o) => (o.tally?.answered ?? 0) >= MIN_CELL_SIZE));
+  const study = (await studyResults())!.results!;
+  assert.equal(study.indications.length, 4);
+  assert.ok(study.indications.every((i) => i.primary.interval && i.change.interval));
+  for (const { id } of await db.user.findMany({ where: { role: "PRACTITIONER" } })) {
+    const { indications } = await practitionerResults(id);
+    assert.equal(indications.length, 12);
+    assert.ok(indications.every((i) => i.tally.answered >= MIN_CELL_SIZE));
+  }
+
   // Routine patients feed the community results, outside the study.
   const routine = await db.episode.findMany({
     where: { enrolment: null },
     include: { patient: true },
   });
-  assert.equal(routine.length, 48);
+  assert.ok(routine.length >= 200);
   assert.ok(routine.every((e) => e.patient.code.startsWith("DEMO-C")));
 
   // Data objection: out of the export and of the network figures.

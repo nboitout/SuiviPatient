@@ -213,7 +213,7 @@ export default function StudyResults({ study: s }: { study: Results }) {
                   {s.results.courseEnds.map((r) => (
                     <tr key={r.label}>
                       <td>{r.label}</td>
-                      <td>{r.count}</td>
+                      <td className="count">{r.count}</td>
                     </tr>
                   ))}
                 </tbody>
