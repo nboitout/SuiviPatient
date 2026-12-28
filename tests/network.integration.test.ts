@@ -113,6 +113,34 @@ test("collective results exclude refusals and withdrawals", async () => {
   assert.deepEqual(m.completion[0], { kind: "T0", expected: 6, completed: 5 });
 });
 
+test("study patients never enter the community results", async () => {
+  await followUp("granted", false);
+  const episode = await db.episode.findFirstOrThrow({ orderBy: { createdAt: "desc" } });
+  const study = await db.study.create({
+    data: { code: "T", title: "Étude fictive", protocolVersion: "t" },
+  });
+  await db.studyEnrolment.create({
+    data: {
+      episodeId: episode.id,
+      studyId: study.id,
+      subjectRef: "PR-00000000",
+      studyIndication: "OAB",
+      protocolVersion: "t",
+      eligibilityVersion: "t",
+      eligibility: {},
+      physicianConfirmation: "DOCUMENT",
+      consentAttestedAt: new Date(),
+      enrolledById: practitioner,
+    },
+  });
+  const m = await metrics.computeNetworkMetrics();
+  assert.equal(m.episodeCount, 5);
+  assert.equal(m.d21ImprovementRate, 1);
+  assert.equal(m.outcomes[1].tally?.counts.worse, 0);
+  // One practitioner only: no reference that would expose a colleague.
+  assert.equal(await metrics.communityReference(), null);
+});
+
 test("fewer than 5 consenting patients show no result, whatever the refusals", async () => {
   const one = await db.consentRecord.findFirstOrThrow({ where: { granted: true, withdrawnAt: null } });
   await db.consentRecord.update({ where: { id: one.id }, data: { withdrawnAt: new Date() } });

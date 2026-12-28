@@ -80,6 +80,9 @@ export const PELVIS_ROP = {
   bladderDiaryDays: 3,
   // Nombre de cycles suivis après la première séance (dysménorrhée).
   followedCycles: 1,
+  // Répondeur (protocole 0.3) : baisse relative de la mesure principale, et
+  // fonctionnement habituel retrouvé. Seuil proposé, voir PENDING_DECISIONS.
+  responderMinReduction: 0.3,
   export: { includeCalendarDates: false },
 } as const;
 
@@ -426,7 +429,12 @@ export const PENDING_DECISIONS: { key: string; label: string; current: string }[
   {
     key: "threshold",
     label: "Baisse de la gêne qui définit un répondeur (échelle de 0 à 10)",
-    current: "Non fixée ; 30 % proposés",
+    current: `Non fixée ; ${PELVIS_ROP.responderMinReduction * 100} % proposés`,
+  },
+  {
+    key: "period_function",
+    label: "Dysménorrhée : point qui renseigne le retour au fonctionnement habituel",
+    current: "Dernier point J3-J4, faute de question posée pendant les règles",
   },
   {
     key: "later",

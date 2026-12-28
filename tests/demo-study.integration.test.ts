@@ -52,6 +52,14 @@ test("the fictional study is labelled, varied and never opens the study", async 
   assert.equal(await db.questionnaireResponse.count({ where: { submittedAt: { gt: new Date() } } }), 0);
   assert.throws(() => demo("load"), /déjà chargée/);
 
+  // Routine patients feed the community results, outside the study.
+  const routine = await db.episode.findMany({
+    where: { enrolment: null },
+    include: { patient: true },
+  });
+  assert.equal(routine.length, 48);
+  assert.ok(routine.every((e) => e.patient.code.startsWith("DEMO-C")));
+
   // Data objection: out of the export and of the network figures.
   const erased = enrolments.find((e) => e.dataRetention === "ERASE")!;
   assert.equal(

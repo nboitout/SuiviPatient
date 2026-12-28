@@ -117,10 +117,12 @@ l'export, réservées à une autorisation écrite).
 
 ## Étude fictive pour une démonstration
 
-`npm run demo-study -- load` ajoute 4 praticiens et 32 patients fictifs (inclusions,
-séances, questionnaires remplis ou manqués, événements indésirables, retraits). Tout
-est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
-Les évolutions sont écrites à la main ; elles ne disent rien de l'effet de la méthode.
+`npm run demo-study -- load` ajoute 4 praticiens et 80 patients fictifs : 32 dans
+l'étude (inclusions, séances, questionnaires remplis ou manqués, événements
+indésirables, retraits) et 48 en suivi courant, pour les résultats de la communauté.
+Une étude fictive chargée avant l'ajout des tableaux de bord doit être supprimée puis
+rechargée pour les obtenir. Tout est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
+Les évolutions sont écrites à la main ou tirées au hasard ; elles ne disent rien de l'effet de la méthode.
 
 Depuis votre machine, avec la même variable `DATABASE_URL` que pour créer les comptes :
 

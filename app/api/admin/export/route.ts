@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { computeNetworkMetrics, MIN_CELL_SIZE } from "@/lib/aggregate";
+import { OUTCOMES, type Outcome } from "@/lib/outcomes";
+
+const OUTCOME_COLUMNS: Record<Outcome, string> = {
+  better: "mieux",
+  slight: "un_peu_mieux",
+  same: "inchange",
+  worse: "moins_bien",
+};
 
 // Export agrégé (ADM-07 / PRI-06) : réservé aux admins, journalisé,
 // sans identifiant direct, règles de cellules minimales appliquées.
@@ -30,6 +38,17 @@ export async function GET() {
   lines.push(`taux_reaction_J2;${m.reactionRate ?? suppressed}`);
   lines.push(`taux_reaction_sup72h;${m.reactionOver72hRate ?? suppressed}`);
   lines.push(`taux_signes_alerte_T0;${m.redFlagRate ?? suppressed}`);
+  lines.push("");
+  lines.push(["moment", "attendus", "reponses", ...OUTCOMES.map((k) => OUTCOME_COLUMNS[k])].join(";"));
+  for (const { kind, tally } of m.outcomes)
+    lines.push(
+      [
+        kind,
+        tally?.expected ?? suppressed,
+        tally?.answered ?? suppressed,
+        ...OUTCOMES.map((k) => tally?.counts[k] ?? suppressed),
+      ].join(";"),
+    );
   lines.push("");
   lines.push("indication;episodes;bilans_J21;taux_amelioration");
   for (const d of m.indicationDistribution) {

@@ -11,3 +11,11 @@ export async function requireAdminPage() {
   if (user.role !== "ADMIN") redirect(homePath(user.role));
   return user;
 }
+
+// Équipe de recherche : export de l'étude et résultats agrégés.
+export async function requireDataManagerPage() {
+  const user = await currentUser();
+  if (!user) redirect("/admin/login");
+  if (user.role !== "DATA_MANAGER") redirect(homePath(user.role));
+  return user;
+}
