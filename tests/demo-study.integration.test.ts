@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { PrismaClient } from "@prisma/client";
 
@@ -92,6 +92,21 @@ test("the fictional study is labelled, varied and never opens the study", async 
     }),
     0,
   );
+});
+
+test("an interrupted load is cleaned up and does not leave the study open", async () => {
+  demo("remove");
+  const child = spawn(process.execPath, ["--import", "tsx", "scripts/demo-study.ts", "load"], { env });
+  await new Promise<void>((done) => {
+    child.stdout.on("data", (chunk) => {
+      if (String(chunk).includes("patient 5 sur")) child.kill("SIGKILL");
+    });
+    child.on("exit", () => done());
+  });
+  assert.equal((await db.study.findFirstOrThrow()).status, "RECRUITING");
+  demo("reload");
+  assert.equal((await db.study.findFirstOrThrow()).status, "DRAFT");
+  assert.ok((await db.studyEnrolment.count()) >= 100);
 });
 
 test("removal leaves nothing behind", async () => {
