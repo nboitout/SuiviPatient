@@ -121,7 +121,9 @@ l'export, réservées à une autorisation écrite).
 150 dans l'étude (inclusions, séances, questionnaires remplis ou manqués,
 événements indésirables, retraits) et le reste en suivi courant, pour les résultats de
 la communauté. Chaque motif réunit assez de réponses pour que tous les graphiques
-s'affichent. Comptez quelques minutes sur une base distante. Tout est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
+s'affichent. Comptez une vingtaine de minutes depuis l'Europe
+sur une base aux États-Unis : laisser la fenêtre ouverte jusqu'au mot de passe. Après
+une interruption, `reload` nettoie et recommence. Tout est marqué : patients `DEMO-…`, sujets `PR-DEMO…`, praticiens « (démonstration) ».
 Les évolutions sont écrites à la main ou tirées au hasard ; elles ne disent rien de l'effet de la méthode.
 
 Depuis votre machine, avec la même variable `DATABASE_URL` que pour créer les comptes :

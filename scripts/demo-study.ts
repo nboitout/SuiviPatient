@@ -12,7 +12,7 @@
 
 import bcrypt from "bcryptjs";
 import { randomBytes, randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, StudyStatus } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { recordAdverseEvent, type AdverseEventInput } from "../lib/adverse-events";
 import { evaluate } from "../lib/alerts";
@@ -55,6 +55,12 @@ import { withdrawFromStudy } from "../lib/studies/withdrawal";
 import { ensureCatalogue } from "../prisma/catalogue";
 
 const LOADED = "DEMO_STUDY_LOADED";
+interface LoadedDetail {
+  activatedCatalogue: string | null;
+  // Présent seulement si le chargement a été coupé pendant que l'étude était
+  // ouverte : statut à lui rendre.
+  studyStatus?: StudyStatus;
+}
 
 // ---------- Horloge simulée ----------
 
@@ -925,6 +931,11 @@ const NOT_ENROLLED = [
 
 // ---------- Chargement et suppression ----------
 
+// Le chargement est long sur une base distante : montrer qu'il avance.
+function progress(step: string, done: number, total: number) {
+  if (done % 4 === 0) console.log(`Chargement, ${step} : patient ${done + 1} sur ${total}`);
+}
+
 async function load() {
   if ((await prisma.user.count({ where: DEMO_USERS })) > 0)
     throw new Error("Une étude fictive est déjà chargée. Lancez d’abord « remove ».");
@@ -971,11 +982,12 @@ async function load() {
     practitioners.push(user.id);
   }
   // Retient ce qu'il faudra remettre en l'état.
-  await prisma.auditLog.create({
+  const before = { activatedCatalogue: active ? null : catalogue.id };
+  const { id: loadedId } = await prisma.auditLog.create({
     data: {
       userId: practitioners[0],
       action: LOADED,
-      detail: JSON.stringify({ activatedCatalogue: active ? null : catalogue.id }),
+      detail: JSON.stringify({ ...before, studyStatus: study.status } satisfies LoadedDetail),
     },
   });
   if (!active)
@@ -987,8 +999,10 @@ async function load() {
   // Les inclusions exigent une étude ouverte : ouverte le temps du chargement.
   try {
     await prisma.study.update({ where: { id: study.id }, data: { status: "RECRUITING" } });
-    for (const [i, scenario] of SCENARIOS.entries())
+    for (const [i, scenario] of SCENARIOS.entries()) {
+      progress("étude", i, SCENARIOS.length);
       await followPatient(scenario, i, practitioners[i % practitioners.length]);
+    }
     for (let i = 0; i < 40; i++) {
       const [outcome, reasonCode] = NOT_ENROLLED[i % NOT_ENROLLED.length];
       await recordScreening(practitioners[i % practitioners.length], {
@@ -1001,12 +1015,18 @@ async function load() {
       });
     }
   } finally {
-    await prisma.study.update({ where: { id: study.id }, data: { status: study.status } });
+    await prisma.$transaction([
+      prisma.study.update({ where: { id: study.id }, data: { status: study.status } }),
+      prisma.auditLog.update({ where: { id: loadedId }, data: { detail: JSON.stringify(before) } }),
+    ]);
   }
   const routine = ROUTINE_INDICATIONS.flatMap(([code, n]) => Array<string>(n).fill(code));
   // Motifs entremêlés dans le temps (17 est premier avec leur nombre).
-  for (let i = 0; i < routine.length; i++)
+  for (let i = 0; i < routine.length; i++) {
+    progress("suivi courant", i, routine.length);
     await routinePatient(routine[(i * 17) % routine.length], i, practitioners[i % practitioners.length]);
+  }
+  console.log("Copie des dossiers…");
   await copyToOtherPractitioners(practitioners);
   const mine = { practitionerId: { in: practitioners } };
   const [inStudy, outside] = await Promise.all([
@@ -1048,9 +1068,14 @@ async function remove() {
       await tx.certificationEvent.deleteMany({ where: mine });
       await tx.auditLog.deleteMany({ where: { userId: { in: ids } } });
       await tx.user.deleteMany({ where: { id: { in: ids } } });
-      const catalogueId = loaded?.detail
-        ? (JSON.parse(loaded.detail) as { activatedCatalogue: string | null }).activatedCatalogue
-        : null;
+      const { activatedCatalogue: catalogueId = null, studyStatus } = loaded?.detail
+        ? (JSON.parse(loaded.detail) as LoadedDetail)
+        : {};
+      if (studyStatus)
+        await tx.study.updateMany({
+          where: { code: PELVIS_ROP.code, status: "RECRUITING" },
+          data: { status: studyStatus },
+        });
       if (catalogueId && (await tx.treatmentSession.count({ where: { catalogVersionId: catalogueId } })) === 0)
         await tx.territoryCatalogVersion.updateMany({
           where: { id: catalogueId, status: "ACTIVE" },

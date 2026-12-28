@@ -15,6 +15,7 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed-catalogue": "tsx prisma/seed-catalogue.ts",
+    "predemo-study": "prisma generate",
     "demo-study": "tsx scripts/demo-study.ts",
     "create-admin": "tsx scripts/create-admin.ts",
     "create-data-manager": "tsx scripts/create-data-manager.ts"
