@@ -20,6 +20,7 @@ const adminPaths = [
   "/admin",
   "/admin/praticiens",
   "/admin/observatoire",
+  "/admin/observatoire/etude",
   "/admin/audit",
   "/admin/compte",
   "/admin/etudes",
@@ -127,9 +128,12 @@ test("the research data space is reserved to data managers, who see no care data
   const html = await response.text();
   assert.ok(html.includes("Access fixture DATA_MANAGER"), "data space did not render the authenticated shell");
   assert.ok(html.includes("dictionary.csv"));
-  await assertRedirect("/donnees", "", "/admin/login");
-  await assertRedirect("/donnees", practitionerCookie, "/praticien");
-  await assertRedirect("/donnees", adminCookie, "/admin");
+  for (const path of ["/donnees", "/donnees/observatoire", "/donnees/observatoire/etude"]) {
+    assert.equal((await get(path, dataCookie)).status, 200, path);
+    await assertRedirect(path, "", "/admin/login");
+    await assertRedirect(path, practitionerCookie, "/praticien");
+    await assertRedirect(path, adminCookie, "/admin");
+  }
   for (const path of ["/admin", "/admin/etudes", "/admin/audit"]) await assertRedirect(path, dataCookie, "/donnees");
   await assertRedirect("/praticien", dataCookie, "/donnees");
   assert.equal((await get("/api/admin/export", dataCookie)).status, 403);

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requirePractitioner } from "@/lib/auth";
-import { INDICATION_LABELS, FORM_KIND_LABELS } from "@/lib/episodes";
+import { INDICATION_LABELS, taskLabel } from "@/lib/episodes";
+import { practitionerResults } from "@/lib/practitioner-results";
+import OutcomeBars from "@/components/results/OutcomeBars";
 import { ALERT_TYPE_LABELS, SEVERITY_LABELS } from "@/lib/alerts";
 
 // Tableau de bord praticien (8.1) : suivis actifs, alertes, complétude.
@@ -10,13 +12,14 @@ import { ALERT_TYPE_LABELS, SEVERITY_LABELS } from "@/lib/alerts";
 export default async function PractitionerDashboard() {
   const user = await requirePractitioner();
 
-  const [episodes, openAlerts, patientCount, sessionCount] = await Promise.all([
+  const [episodes, openAlerts, patientCount, sessionCount, results] = await Promise.all([
     prisma.episode.findMany({
       where: { practitionerId: user.id },
       orderBy: { createdAt: "desc" },
       include: {
         patient: { select: { id: true, code: true } },
         _count: { select: { treatmentSessions: true } },
+        enrolment: { select: { id: true } },
         formTasks: true,
         responses: { select: { kind: true, submittedAt: true } },
         alerts: {
@@ -35,12 +38,11 @@ export default async function PractitionerDashboard() {
       where: { practitionerId: user.id, episodes: { some: {} } },
     }),
     prisma.treatmentSession.count({ where: { practitionerId: user.id } }),
+    practitionerResults(user.id),
   ]);
 
   const active = episodes.filter((e) => e.status === "ACTIVE");
-  const awaitingD21 = active.filter(
-    (e) => !e.responses.some((r) => r.kind === "D21"),
-  );
+  const toDo = results.decisions.length + results.overdue.length;
 
   return (
     <>
@@ -64,8 +66,8 @@ export default async function PractitionerDashboard() {
           <div className="stat-label">Nouvelles alertes</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-value">{awaitingD21.length}</div>
-          <div className="stat-label">Bilans J21 attendus</div>
+          <div className="stat-value">{toDo}</div>
+          <div className="stat-label">Points à suivre</div>
         </div>
         <div className="stat-tile">
           <div className="stat-value">{episodes.length}</div>
@@ -114,6 +116,50 @@ export default async function PractitionerDashboard() {
         </div>
       )}
 
+      {toDo > 0 && (
+        <div className="card">
+          <h2>À suivre</h2>
+          <ul className="todo-list">
+            {results.decisions.map((d) => (
+              <li key={`decision-${d.episodeId}`}>
+                <span>
+                  <strong>{d.code}</strong> a répondu après la séance {d.session} : décidez de la
+                  suite (arrêter, nouvelle séance ou reconsidérer l’indication).
+                </span>
+                <Link href={`/praticien/episode/${d.episodeId}`}>Décider</Link>
+              </li>
+            ))}
+            {results.overdue.slice(0, 5).map((o) => (
+              <li key={`${o.episodeId}-${o.task.kind}-${o.task.occurrence}`}>
+                <span>
+                  <strong>{o.code}</strong> n’a pas encore rempli : {taskLabel(o.task)}, attendu le{" "}
+                  {o.dueAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}.
+                </span>
+                <Link href={`/praticien/episode/${o.episodeId}`}>Voir</Link>
+              </li>
+            ))}
+          </ul>
+          {results.overdue.length > 5 && (
+            <p className="muted">
+              Et {results.overdue.length - 5} autre(s) questionnaire(s) en attente dans la liste des
+              suivis.
+            </p>
+          )}
+        </div>
+      )}
+
+      {results.moments.length > 0 && (
+        <div className="card">
+          <div className="section-heading">
+            <h2>Comment vont mes patients ?</h2>
+            <Link href="/praticien/resultats" className="text-link">
+              Tous mes résultats →
+            </Link>
+          </div>
+          <OutcomeBars rows={results.moments} />
+        </div>
+      )}
+
       <div className="card">
         <h2>Mes suivis patients</h2>
         {episodes.length === 0 ? (
@@ -142,16 +188,10 @@ export default async function PractitionerDashboard() {
                 {episodes.map((e) => {
                   const done = e.responses.map((r) => r.kind as string);
                   const order = ["T0", "D2", "D21"];
-                  const nextTask = e.formTasks
-                    .filter(
-                      (t) =>
-                        t.status !== "COMPLETED" &&
-                        t.status !== "CANCELLED" &&
-                        !done.includes(t.kind),
-                    )
-                    .sort(
-                      (a, b) => order.indexOf(a.kind) - order.indexOf(b.kind),
-                    )[0];
+                  const tasks = e.formTasks.filter((t) => t.status !== "CANCELLED");
+                  const nextTask = tasks
+                    .filter((t) => t.status === "OPEN" || t.status === "SCHEDULED")
+                    .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime())[0];
                   return (
                     <tr key={e.id}>
                       <td>{e.createdAt.toLocaleDateString("fr-FR")}</td>
@@ -172,7 +212,11 @@ export default async function PractitionerDashboard() {
                         </span>
                       </td>
                       <td>
-                        {order.map((k) => (
+                        {e.enrolment ? (
+                          <span className="muted">
+                            Étude : {e.responses.length}/{tasks.length}
+                          </span>
+                        ) : order.map((k) => (
                           <span
                             key={k}
                             className={`badge ${done.includes(k) ? "badge-ok" : "badge-neutral"}`}
@@ -186,7 +230,7 @@ export default async function PractitionerDashboard() {
                         {e.status === "COMPLETED"
                           ? "Terminé"
                           : nextTask
-                            ? `${FORM_KIND_LABELS[nextTask.kind]} — dû le ${nextTask.dueAt.toLocaleDateString("fr-FR")}`
+                            ? `${taskLabel(nextTask)} — dû le ${nextTask.dueAt.toLocaleDateString("fr-FR")}`
                             : "—"}
                       </td>
                       <td>

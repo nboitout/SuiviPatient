@@ -13,6 +13,7 @@ const adminLinks = [
 ];
 const practitionerLinks = [
   ["/praticien", "Vue d’ensemble"],
+  ["/praticien/resultats", "Mes résultats"],
   ["/praticien/patients", "Mes patients"],
   ["/praticien/nouveau", "Créer un suivi"],
   ["/praticien/alertes", "Alertes"],
@@ -22,6 +23,7 @@ const practitionerLinks = [
 
 const dataLinks = [
   ["/donnees", "Export de l’étude"],
+  ["/donnees/observatoire", "Observatoire"],
   ["/donnees/compte", "Mon compte"],
 ];
 

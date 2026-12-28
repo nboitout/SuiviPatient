@@ -151,3 +151,18 @@ patients fictifs.
 - Migration appliquée sur une base vide, sans écart avec le schéma.
 - Étude fictive chargée (32 patients), export produit, écrans du point J3-J4 et
   de la fin de cure vérifiés dans un navigateur.
+
+## 28 décembre 2026 : tableaux de bord praticien, communauté et étude
+
+Le praticien voit les résultats de ses patients. L'administration et l'équipe de
+recherche voient deux pages distinctes : résultats de la communauté (suivi courant,
+descriptifs, sans les patients de l'étude) et résultats scientifiques (critère du
+protocole 0.3). L'efficacité reste masquée jusqu'au verrouillage, sauf si tous les
+sujets sont fictifs. Aucune migration. Base locale jetable, patients fictifs.
+
+- Tests unitaires : 73 réussis.
+- Tests d'intégration (PostgreSQL) : 22 réussis.
+- Tests d'accès sur l'application compilée : 7 réussis.
+- Écrans vérifiés dans un navigateur, largeur ordinateur et téléphone.
+- Choix à confirmer : seuil de 30 % ; pour les règles douloureuses, le retour au
+  fonctionnement habituel est lu au dernier point J3-J4.

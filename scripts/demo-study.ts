@@ -1,6 +1,7 @@
 // Étude PELVIS-ROP fictive, pour montrer l'application sans patient réel.
 //
-//   npm run demo-study -- load     charge 4 praticiens et 32 patients fictifs
+//   npm run demo-study -- load     charge 4 praticiens, 32 patients fictifs dans
+//                                  l'étude et 48 hors étude (suivi courant)
 //   npm run demo-study -- remove   supprime tout ce que « load » a créé
 //
 // Les données passent par les fonctions de l'application (inclusion, séances,
@@ -14,8 +15,11 @@ import { prisma } from "../lib/db";
 import { recordAdverseEvent, type AdverseEventInput } from "../lib/adverse-events";
 import { evaluate } from "../lib/alerts";
 import { applyCorrection } from "../lib/corrections";
+import { DEMO_DOMAIN as DOMAIN, DEMO_SUBJECT_PREFIX, DEMO_USERS } from "../lib/demo";
 import {
   keepVisibleAnswers,
+  FORMS,
+  QUESTIONNAIRE_VERSION,
   validateAnswers,
   type Answers,
   type FieldDef,
@@ -48,8 +52,6 @@ import { addDays, civilDate, daysSinceLastSession } from "../lib/studies/time";
 import { withdrawFromStudy } from "../lib/studies/withdrawal";
 import { ensureCatalogue } from "../prisma/catalogue";
 
-const DOMAIN = "demo-pelvis-rop.invalid";
-const DEMO_USERS = { email: { endsWith: `@${DOMAIN}` } };
 const LOADED = "DEMO_STUDY_LOADED";
 
 // ---------- Horloge simulée ----------
@@ -144,7 +146,14 @@ function postAnswers(c: Condition, reaction: Reaction): Answers {
   return {
     "MAIN_SYMPTOM.intensity": Math.round(clamp(c.level + between(-0.05, 0.05)) * 10),
     "MAIN_SYMPTOM.limitation": Math.round(clamp(c.level + between(-0.1, 0.05)) * 10),
-    symptom_change: c.change < -0.05 ? "un_peu_mieux" : "inchange",
+    symptom_change:
+      c.change < -0.3
+        ? "mieux"
+        : c.change < -0.05
+          ? "un_peu_mieux"
+          : c.change > 0.05
+            ? "un_peu_pire"
+            : "inchange",
     usual_function: c.change < -0.3 ? "oui" : c.change < -0.1 ? "en_partie" : "non",
     reactions: reaction === "none" ? ["aucune"] : ["fatigue", "courbatures"],
     ...(reaction === "none"
@@ -359,7 +368,7 @@ async function enrol(s: Scenario, index: number, practitionerId: string, when: D
   await prisma.episode.update({ where: { id: episode.id }, data: { createdAt: when } });
   await prisma.studyEnrolment.update({
     where: { episodeId: episode.id },
-    data: { enrolledAt: when, subjectRef: `PR-DEMO${number}` },
+    data: { enrolledAt: when, subjectRef: `${DEMO_SUBJECT_PREFIX}${number}` },
   });
   await prisma.consentRecord.createMany({
     data: (
@@ -592,6 +601,147 @@ async function closeWindows(episodeId: string, indication: StudyIndication) {
   });
 }
 
+// ---------- Suivi courant, hors étude ----------
+
+const ROUTINE_INDICATIONS = [
+  ["douleur_mobilite", 14],
+  ["stress_anxiete", 11],
+  ["sommeil", 9],
+  ["digestif", 7],
+  ["pelvien_urogenital", 4],
+  ["fatigue", 3],
+] as const;
+// Tirées au hasard, sans lien avec le motif : aucun effet n'est simulé.
+const ROUTINE_CHANGES = [
+  "mieux",
+  "un_peu_mieux",
+  "inchange",
+  "beaucoup_mieux",
+  "un_peu_mieux",
+  "inchange",
+  "un_peu_pire",
+] as const;
+const ROUTINE_DROP: Record<(typeof ROUTINE_CHANGES)[number], number> = {
+  beaucoup_mieux: 5,
+  mieux: 3,
+  un_peu_mieux: 1,
+  inchange: 0,
+  un_peu_pire: -1,
+};
+
+async function routinePatient(
+  indication: string,
+  index: number,
+  practitionerId: string,
+) {
+  // Un suivi tous les 4 jours ; les plus récents n'ont pas encore leur bilan.
+  const start = new Date(addDays(civilDate(realNow), -(1 + index * 4)).getTime() + 10 * 3600_000);
+  const intensity = 5 + Math.floor(random() * 4);
+  const change = ROUTINE_CHANGES[Math.floor(random() * ROUTINE_CHANGES.length)];
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    mainIndication: indication,
+    presentingProblem: "Cas fictif de démonstration",
+    symptomDuration: "3_12m",
+    medicalAssessment: "suivi",
+    contextConsent: "on",
+    ageBand: ["31-45", "46-60", "61-75"][index % 3],
+    session: JSON.stringify({
+      sessionIndex: 1,
+      performedAt: iso(start),
+      protocolVersion: "protocole-v1.0",
+      durationMinutes: 45,
+      zones: [
+        {
+          site: "podal",
+          zoneLabel: "Zone fictive",
+          side: "bilateral",
+          technique: "Pression progressive (démonstration)",
+          intensity: "moderee",
+        },
+      ],
+    }),
+  }))
+    form.set(key, value);
+  const { episode } = await at(start, () => createCareEpisode(practitionerId, parseEpisode(form)));
+  await prisma.patient.update({
+    where: { id: episode.patientId },
+    data: { code: `DEMO-C${String(index + 1).padStart(3, "0")}`, createdAt: start },
+  });
+  await prisma.episode.update({ where: { id: episode.id }, data: { createdAt: start } });
+  await prisma.consentRecord.createMany({
+    data: (["OUTCOMES_MONITORING", "AGGREGATED_RESEARCH"] as const).map((type) => ({
+      episodeId: episode.id,
+      type,
+      version: "v1.0",
+      // Un patient sur dix refuse l'usage collectif de ses réponses.
+      granted: type === "OUTCOMES_MONITORING" || index % 10 !== 9,
+      grantedAt: start,
+    })),
+  });
+
+  const reaction = index % 4 === 1;
+  const answers: Record<"T0" | "D2" | "D21", Answers> = {
+    T0: {
+      main_reason: indication,
+      symptom_duration: "3_12m",
+      symptom_intensity: intensity,
+      daily_limitation: intensity - 1,
+      sleep: 5,
+      energy: 5,
+      stress: 5,
+      medical_followup: "oui",
+      safety_screen: ["aucun"],
+    },
+    D2: {
+      symptom_change: change === "beaucoup_mieux" ? "mieux" : change === "mieux" ? "un_peu_mieux" : "inchange",
+      reactions: reaction ? ["fatigue"] : ["aucune"],
+      ...(reaction ? { reaction_intensity: 3, reaction_over_72h: "non" } : {}),
+      medical_advice_needed: "non",
+    },
+    D21: {
+      global_change: change,
+      symptom_intensity: intensity - ROUTINE_DROP[change],
+      daily_limitation: Math.max(0, intensity - 1 - ROUTINE_DROP[change]),
+      sleep: 6,
+      energy: 6,
+      stress: 5,
+      benefit_duration: ROUTINE_DROP[change] > 0 ? "gt1sem" : "aucun",
+    },
+  };
+  // Même calendrier que scheduleFollowUps (lib/episodes.ts), sans rappel.
+  await prisma.formTask.createMany({
+    data: [
+      { episodeId: episode.id, kind: "D2", dueAt: addDays(start, 2), openFrom: addDays(start, 1) },
+      { episodeId: episode.id, kind: "D21", dueAt: addDays(start, 21), openFrom: addDays(start, 14) },
+    ],
+  });
+  for (const [kind, day] of [["T0", 0], ["D2", 2], ["D21", 21]] as const) {
+    const when = new Date(addDays(start, day).getTime() + 3600_000);
+    // Un patient sur cinq ne remplit pas le dernier bilan.
+    if (when > realNow || (kind === "D21" && index % 5 === 3)) continue;
+    const invalid = validateAnswers(FORMS[kind], answers[kind]);
+    if (invalid.length > 0)
+      throw new Error(`Réponses fictives invalides (${kind}) : ${invalid.join(", ")}`);
+    const task = await prisma.formTask.update({
+      where: { episodeId_kind_occurrence: { episodeId: episode.id, kind, occurrence: 1 } },
+      data: { status: "COMPLETED" },
+    });
+    await prisma.questionnaireResponse.create({
+      data: {
+        episodeId: episode.id,
+        formTaskId: task.id,
+        kind,
+        questionnaireVersion: FORMS[kind].version ?? QUESTIONNAIRE_VERSION,
+        answers: JSON.stringify(answers[kind]),
+        submittedAt: when,
+      },
+    });
+    if (kind === "D21")
+      await prisma.episode.update({ where: { id: episode.id }, data: { status: "COMPLETED" } });
+  }
+}
+
 const NOT_ENROLLED = [
   ["DECLINED", "temps"],
   ["DECLINED", "questionnaires"],
@@ -682,7 +832,13 @@ async function load() {
   } finally {
     await prisma.study.update({ where: { id: study.id }, data: { status: study.status } });
   }
-  console.log(`Étude fictive chargée : ${practitioners.length} praticiens, ${SCENARIOS.length} patients.`);
+  const routine = ROUTINE_INDICATIONS.flatMap(([code, n]) => Array<string>(n).fill(code));
+  // Motifs entremêlés dans le temps (17 est premier avec 48).
+  for (let i = 0; i < routine.length; i++)
+    await routinePatient(routine[(i * 17) % routine.length], i, practitioners[i % practitioners.length]);
+  console.log(
+    `Étude fictive chargée : ${practitioners.length} praticiens, ${SCENARIOS.length} patients dans l’étude et ${routine.length} hors étude.`,
+  );
   console.log(`Connexion : praticien-a@${DOMAIN} (ou b, c, d), mot de passe ${password}`);
 }
 

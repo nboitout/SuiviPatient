@@ -60,7 +60,13 @@ export type ExportEnrolment = Prisma.StudyEnrolmentGetPayload<{ include: typeof 
 type ScreeningEntry = Prisma.ScreeningLogEntryGetPayload<object>;
 
 export interface ExportData {
-  study: { id: string; code: string; protocolVersion: string; status: string };
+  study: {
+    id: string;
+    code: string;
+    protocolVersion: string;
+    status: string;
+    targetN?: number | null;
+  };
   enrolments: ExportEnrolment[];
   screening: ScreeningEntry[];
 }
